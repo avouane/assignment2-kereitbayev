@@ -1,0 +1,1713 @@
+# Подготовка к защите Assignment 2
+
+## 1. Что требовалось
+
+Нужно перенести API из первого задания на Express 5. Вариант 4 определяется последней цифрой ID 254454. Ресурс — товары, адрес — `/api/products`, фильтр — категория. Поля товара — `name`, `category`, `price` и необязательное `inStock`. Сервер создаёт ID и даты.
+
+Оценка состоит из 60 баллов за проект и 40 за устную защиту. В проекте проверяют настройку и Git (6), разделение MVC (14), маршруты (15), собственные middleware (15), обработку ошибок (6), README и Postman (4). На защите нужно показать работу и объяснить путь запроса (10), выполнить изменение вживую (15), ответить на три вопроса по теории (15).
+
+### Маршруты
+
+| Запрос | Что делает | Ответ |
+| --- | --- | --- |
+| GET / | Показывает информацию об API | 200 |
+| GET /api/products | Возвращает список и количество | 200 |
+| GET /api/products?category=electronics | Фильтрует по категории без учёта регистра | 200 |
+| GET /api/products/:id | Ищет один товар | 200 или 404 |
+| POST /api/products | Создаёт товар | 201 с Location или 400 |
+| PUT /api/products/:id | Заменяет редактируемые поля | 200, 400 или 404 |
+| PATCH /api/products/:id | Меняет только переданные поля | 200, 400 или 404 |
+| DELETE /api/products/:id | Удаляет товар | 204 без тела или 404 |
+
+Неподдерживаемый метод известного пути даёт 405 и заголовок Allow. Неизвестный путь даёт 404. Сломанный JSON даёт 400. Ошибка сервера даёт 500 с ID запроса без стека в ответе. Для PUT и PATCH валидация идёт до поиска товара, поэтому плохое тело и несуществующий ID вместе дают 400.
+
+### Как устроен проект
+
+MVC здесь разделяет обязанности. Маршрут связывает URL и метод с функциями. Контроллер читает параметры и выбирает ответ. Модель хранит правила товара и работает с файлом. Роль представления выполняет JSON. Middleware выполняет общую работу по пути запроса.
+
+Порядок в приложении — ID, логирование, разбор JSON, маршруты, обработка неизвестного пути, обработчик ошибок. Для записи маршрут запускает валидацию перед контроллером. Express 5 передаёт отклонённый Promise из async-контроллера обработчику ошибок автоматически.
+
+## 2. Как показать работу
+
+В папке проекта выполнить `npm install`, затем `npm start`. Открыть `http://localhost:3000/`. Для разработки есть `npm run dev`. В Postman импортировать коллекцию из папки `postman` и запускать запросы по порядку. POST сохраняет ID созданного товара в переменную коллекции. После DELETE этот товар исчезнет из файла.
+
+Пример рассказа о POST. Запрос получает ID, логгер подписывается на завершение ответа, JSON разбирается в объект. Роутер выбирает POST, middleware проверяет поля по правилам модели. Контроллер вызывает создание, модель записывает товар в файл. Контроллер отвечает 201 и передаёт адрес товара в Location.
+
+Пример рассказа о PATCH. Валидация проверяет только переданные поля. Модель находит товар, объединяет старые данные с изменениями и обновляет дату. Если товара нет, контроллер отвечает 404.
+
+## 3. Теория и тренировка
+
+**Что даёт Express?** В первом задании вручную создавался HTTP-сервер, сопоставлялись пути, разбиралась строка запроса и читался поток тела. Теперь этим занимаются приложение Express, Router, req.query и express.json(). Ответы отправляются через res.status() и res.json().
+
+**Что такое middleware?** Это функция на пути запроса. Она может изменить req или res, закончить ответ либо вызвать next(). Например, requestId записывает ID в req и заголовок ответа.
+
+**Чем params отличаются от query и body?** В адресе `/api/products/123?category=Home` значение 123 находится в req.params.id, а Home — в req.query.category. JSON из тела находится в req.body.
+
+**Почему обработчик ошибок имеет четыре аргумента?** По сигнатуре с err, req, res, next Express распознаёт обработчик ошибок. Он стоит после маршрутов и скрывает внутренние подробности ошибки от клиента.
+
+**Зачем async/await?** Чтение и запись файла возвращают Promise. await позволяет дождаться результата без блокирующих файловых операций. В Express 5 ошибка из async-функции попадёт в обработчик ошибок.
+
+**Зачем очередь записи?** Два запроса могут прочитать старый список одновременно и затереть изменения друг друга. withLock выполняет операции изменения по очереди в одном процессе. Для нескольких процессов нужна другая синхронизация или база данных.
+
+### Пробные изменения
+
+1. Добавить новое необязательное строковое поле. Начать с объекта fields в модели. Проверить POST и PATCH, затем обновить README и пример Postman.
+2. Добавить фильтр по наличию. Прочитать параметр в контроллере и применить фильтр в модели. Проверить оба значения и отсутствие параметра.
+3. Изменить сообщение 404 для товара. Найти productNotFound в контроллере, поменять строку и проверить GET с неизвестным ID.
+
+## 4. Построчный разбор
+
+Ниже номера соответствуют строкам файлов. Пустые строки отделяют смысловые части и пропущены. Скобки закрывают соответствующий блок или объект. Сначала прочитай код рядом с объяснением, затем попробуй пересказать его своими словами.
+
+<!-- GENERATED -->
+
+### src/app.js
+- **1** <code>const express = require(&#x27;express&#x27;);</code> — Подключаем Express.
+- **2** <code>const requestId = require(&#x27;./middleware/requestId&#x27;);</code> — Подключаем генератор ID запроса.
+- **3** <code>const logger = require(&#x27;./middleware/logger&#x27;);</code> — Подключаем журнал запросов.
+- **4** <code>const notFound = require(&#x27;./middleware/notFound&#x27;);</code> — Подключаем ответ для неизвестного пути.
+- **5** <code>const errorHandler = require(&#x27;./middleware/errorHandler&#x27;);</code> — Подключаем общий обработчик ошибок.
+- **6** <code>const productsRouter = require(&#x27;./routes/products.routes&#x27;);</code> — Подключаем роутер товаров.
+- **7** <code>const methodNotAllowed = require(&#x27;./middleware/methodNotAllowed&#x27;);</code> — Подключаем функцию для ответа 405.
+- **8** <code>const { info } = require(&#x27;./controllers/products.controller&#x27;);</code> — Берём функцию информации об API из контроллера.
+- **10** <code>const app = express();</code> — Создаём приложение Express.
+- **12** <code>app.use(requestId);</code> — Сначала выдаём каждому запросу ID.
+- **13** <code>app.use(logger);</code> — Затем включаем логирование.
+- **14** <code>app.use(express.json());</code> — Express разбирает JSON и помещает результат в req.body.
+- **16** <code>app.route(&#x27;/&#x27;)</code> — Объявляем маршрут корня сайта.
+- **17** <code>.get(info)</code> — Для GET вызываем info.
+- **18** <code>.head(methodNotAllowed(&#x27;GET&#x27;))</code> — Явно отвечаем 405 на HEAD для этого пути.
+- **19** <code>.all(methodNotAllowed(&#x27;GET&#x27;));</code> — Для остальных методов этого пути тоже возвращаем 405.
+- **20** <code>app.use(&#x27;/api/products&#x27;, productsRouter);</code> — Подключаем роутер под общим префиксом.
+- **21** <code>app.use(notFound);</code> — После маршрутов обрабатываем неизвестные пути.
+- **22** <code>app.use(errorHandler);</code> — Последним регистрируем обработчик ошибок.
+- **24** <code>module.exports = app;</code> — Экспортируем приложение, чтобы сервер мог его запустить.
+
+### src/server.js
+- **1** <code>const app = require(&#x27;./app&#x27;);</code> — Импортируем настроенное приложение.
+- **3** <code>const port = process.env.PORT || 3000;</code> — Берём порт из окружения или используем 3000.
+- **5** <code>app.listen(port, () =&gt; {</code> — Начинаем принимать HTTP-запросы.
+- **6** <code>console.log(`Server is listening on port ${port}`);</code> — Пишем в консоль адрес порта после запуска.
+- **7** <code>});</code> — Закрываем функцию обратного вызова и listen.
+
+### src/routes/products.routes.js
+- **1** <code>const express = require(&#x27;express&#x27;);</code> — Подключаем Express для создания Router.
+- **2** <code>const products = require(&#x27;../controllers/products.controller&#x27;);</code> — Подключаем функции контроллера.
+- **3** <code>const validate = require(&#x27;../middleware/validate&#x27;);</code> — Подключаем фабрику middleware валидации.
+- **4** <code>const methodNotAllowed = require(&#x27;../middleware/methodNotAllowed&#x27;);</code> — Подключаем фабрику ответа 405.
+- **6** <code>const router = express.Router();</code> — Создаём отдельный роутер.
+- **8** <code>router.route(&#x27;/&#x27;)</code> — Объявляем путь списка относительно /api/products.
+- **9** <code>.get(products.list)</code> — GET передаём функции списка.
+- **10** <code>.post(validate(), products.create)</code> — POST сначала проверяет тело, затем создаёт товар.
+- **11** <code>.head(methodNotAllowed(&#x27;GET, POST&#x27;))</code> — HEAD явно запрещён по правилам этого API.
+- **12** <code>.all(methodNotAllowed(&#x27;GET, POST&#x27;));</code> — Все остальные методы получают 405 и список разрешённых методов.
+- **14** <code>router.route(&#x27;/:id&#x27;)</code> — Объявляем путь одного товара с параметром id.
+- **15** <code>.get(products.getOne)</code> — GET вызывает получение одного товара.
+- **16** <code>.put(validate(), products.replace)</code> — PUT проверяет обязательные поля и вызывает замену.
+- **17** <code>.patch(validate({ partial: true }), products.patch)</code> — PATCH проверяет только переданные поля.
+- **18** <code>.delete(products.remove)</code> — DELETE вызывает удаление.
+- **19** <code>.head(methodNotAllowed(&#x27;GET, PUT, PATCH, DELETE&#x27;))</code> — Обрабатываем HEAD до общего обработчика.
+- **20** <code>.all(methodNotAllowed(&#x27;GET, PUT, PATCH, DELETE&#x27;));</code> — Остальные неподдерживаемые методы получают 405.
+- **22** <code>module.exports = router;</code> — Экспортируем роутер.
+
+### src/controllers/products.controller.js
+- **1** <code>const products = require(&#x27;../models/products.model&#x27;);</code> — Подключаем модель товаров.
+- **3** <code>const basePath = &#x27;/api/products&#x27;;</code> — Сохраняем базовый путь для ссылок и заголовка Location.
+- **5** <code>function info(req, res) {</code> — Объявляем обработчик информации об API.
+- **6** <code>res.json({</code> — Начинаем отправку JSON.
+- **7** <code>data: {</code> — Помещаем информацию в поле data.
+- **8** <code>fullName: &#x27;Kereitbayev Ayan&#x27;,</code> — Указываем имя студента.
+- **9** <code>group: &#x27;SE-2531&#x27;,</code> — Указываем группу.
+- **10** <code>variant: 4,</code> — Указываем номер варианта.
+- **11** <code>resource: &#x27;products&#x27;,</code> — Указываем имя ресурса.
+- **12** <code>endpoints: [</code> — Начинаем список маршрутов.
+- **13** <code>&#x27;GET /&#x27;,</code> — Добавляем корневой маршрут.
+- **14** <code>`GET ${basePath}`,</code> — Добавляем GET списка, подставляя базовый путь.
+- **15** <code>`GET ${basePath}/:id`,</code> — Добавляем GET одного товара.
+- **16** <code>`POST ${basePath}`,</code> — Добавляем POST.
+- **17** <code>`PUT ${basePath}/:id`,</code> — Добавляем PUT.
+- **18** <code>`PATCH ${basePath}/:id`,</code> — Добавляем PATCH.
+- **19** <code>`DELETE ${basePath}/:id`,</code> — Добавляем DELETE.
+- **20** <code>],</code> — Закрываем массив маршрутов.
+- **21** <code>},</code> — Закрываем объект data.
+- **22** <code>});</code> — Завершаем вызов res.json.
+- **23** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **25** <code>function productNotFound(res) {</code> — Объявляем общий ответ для отсутствующего товара.
+- **26** <code>return res.status(404).json({</code> — Устанавливаем статус 404 и отправляем JSON.
+- **27** <code>error: { status: 404, message: &#x27;Product not found&#x27; },</code> — Формируем объект ошибки.
+- **28** <code>});</code> — Закрываем текущий блок, объект, массив или вызов.
+- **29** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **31** <code>async function list(req, res) {</code> — Объявляем асинхронный обработчик списка.
+- **32** <code>const data = await products.findAll(req.query.category);</code> — Передаём категорию из query модели и ждём результат.
+- **33** <code>res.json({ count: data.length, data });</code> — Возвращаем список и его длину.
+- **34** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **36** <code>async function getOne(req, res) {</code> — Объявляем получение одного товара.
+- **37** <code>const product = await products.findById(req.params.id);</code> — Ищем товар по параметру пути.
+- **38** <code>if (!product) {</code> — Проверяем, найден ли товар.
+- **39** <code>return productNotFound(res);</code> — При отсутствии отправляем 404 и выходим.
+- **40** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **41** <code>res.json({ data: product });</code> — Отправляем найденный товар.
+- **42** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **44** <code>async function create(req, res) {</code> — Объявляем создание товара.
+- **45** <code>const product = await products.create(req.productData);</code> — Передаём проверенные данные модели.
+- **46** <code>res.status(201).set(&#x27;Location&#x27;, `${basePath}/${product.id}`).json({ data: product });</code> — Отправляем 201, адрес нового товара и JSON.
+- **47** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **49** <code>async function replace(req, res) {</code> — Объявляем полную замену.
+- **50** <code>const product = await products.update(req.params.id, req.productData, false);</code> — Просим модель заменить поля, false означает полную замену.
+- **51** <code>if (!product) {</code> — Проверяем результат поиска и изменения.
+- **52** <code>return productNotFound(res);</code> — Если товара нет, отправляем 404.
+- **53** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **54** <code>res.json({ data: product });</code> — Возвращаем обновлённый товар с обычным статусом 200.
+- **55** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **57** <code>async function patch(req, res) {</code> — Объявляем частичное изменение.
+- **58** <code>const product = await products.update(req.params.id, req.productData, true);</code> — Передаём true, чтобы модель сохранила остальные поля.
+- **59** <code>if (!product) {</code> — Проверяем наличие товара.
+- **60** <code>return productNotFound(res);</code> — Отправляем 404 при отсутствии.
+- **61** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **62** <code>res.json({ data: product });</code> — Возвращаем изменённый товар.
+- **63** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **65** <code>async function remove(req, res) {</code> — Объявляем удаление.
+- **66** <code>const removed = await products.remove(req.params.id);</code> — Ждём результат удаления из модели.
+- **67** <code>if (!removed) {</code> — Проверяем, удалось ли удалить товар.
+- **68** <code>return productNotFound(res);</code> — Отправляем 404, если товара не было.
+- **69** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **70** <code>res.status(204).end();</code> — Отправляем 204 без тела.
+- **71** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **73** <code>module.exports = { info, list, getOne, create, replace, patch, remove };</code> — Экспортируем контроллеры для роутера.
+
+### src/middleware/requestId.js
+- **1** <code>const { randomUUID } = require(&#x27;node:crypto&#x27;);</code> — Берём генератор UUID из встроенного модуля Node.
+- **3** <code>function requestId(req, res, next) {</code> — Объявляем middleware идентификатора.
+- **4** <code>req.id = randomUUID();</code> — Создаём ID и сохраняем его в запросе.
+- **5** <code>res.set(&#x27;X-Request-Id&#x27;, req.id);</code> — Добавляем ID в заголовок ответа.
+- **6** <code>next();</code> — Передаём управление дальше.
+- **7** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **9** <code>module.exports = requestId;</code> — Экспортируем middleware.
+
+### src/middleware/logger.js
+- **1** <code>function logger(req, res, next) {</code> — Объявляем middleware логирования.
+- **2** <code>const startedAt = Date.now();</code> — Запоминаем время начала в миллисекундах.
+- **4** <code>res.on(&#x27;finish&#x27;, () =&gt; {</code> — Подписываемся на событие завершения ответа.
+- **5** <code>const duration = Date.now() - startedAt;</code> — Вычисляем длительность.
+- **6** <code>console.log(`[${new Date().toISOString()}] ${req.id.slice(0, 8)} ${req.method} ${req.originalUrl} ${res.statusCode} - ${duration}ms`);</code> — Печатаем дату, первые 8 символов ID, метод, URL, статус и время.
+- **7** <code>});</code> — Закрываем обработчик события.
+- **9** <code>next();</code> — Передаём запрос дальше сразу.
+- **10** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **12** <code>module.exports = logger;</code> — Экспортируем логгер.
+
+### src/middleware/validate.js
+- **1** <code>const { validateProduct } = require(&#x27;../models/products.model&#x27;);</code> — Берём правила проверки из модели.
+- **3** <code>function validate(options = {}) {</code> — Создаём middleware с настройками, например partial.
+- **4** <code>return (req, res, next) =&gt; {</code> — Возвращаем функцию, которую вызовет Express.
+- **5** <code>const { errors, value } = validateProduct(req.body, options);</code> — Проверяем тело и получаем ошибки и очищенные поля.
+- **7** <code>if (errors.length &gt; 0) {</code> — Проверяем наличие ошибок.
+- **8** <code>return res.status(400).json({</code> — Начинаем ответ 400.
+- **9** <code>error: { status: 400, message: &#x27;Validation failed&#x27;, details: errors },</code> — Передаём все найденные проблемы в details.
+- **10** <code>});</code> — Завершаем отправку JSON.
+- **11** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **13** <code>req.productData = value;</code> — Сохраняем проверенные поля для контроллера.
+- **14** <code>next();</code> — Продолжаем обработку запроса.
+- **15** <code>};</code> — Закрываем возвращаемую функцию.
+- **16** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **18** <code>module.exports = validate;</code> — Экспортируем фабрику валидации.
+
+### src/middleware/notFound.js
+- **1** <code>function notFound(req, res) {</code> — Объявляем обработчик неизвестных путей.
+- **2** <code>res.status(404).json({</code> — Начинаем ответ 404 в формате JSON.
+- **3** <code>error: { status: 404, message: &#x27;Route not found&#x27; },</code> — Указываем статус и сообщение об отсутствующем маршруте.
+- **4** <code>});</code> — Закрываем текущий блок, объект, массив или вызов.
+- **5** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **7** <code>module.exports = notFound;</code> — Экспортируем обработчик.
+
+### src/middleware/methodNotAllowed.js
+- **1** <code>function methodNotAllowed(allowed) {</code> — Принимаем список разрешённых методов.
+- **2** <code>return (req, res) =&gt; {</code> — Возвращаем обработчик для известного пути.
+- **3** <code>res.set(&#x27;Allow&#x27;, allowed);</code> — Устанавливаем заголовок Allow.
+- **4** <code>res.status(405).json({</code> — Начинаем ответ 405.
+- **5** <code>error: { status: 405, message: &#x27;Method not allowed&#x27; },</code> — Добавляем сообщение об ошибке.
+- **6** <code>});</code> — Закрываем текущий блок, объект, массив или вызов.
+- **7** <code>};</code> — Закрываем текущий блок, объект, массив или вызов.
+- **8** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **10** <code>module.exports = methodNotAllowed;</code> — Экспортируем фабрику.
+
+### src/middleware/errorHandler.js
+- **1** <code>function errorHandler(err, req, res, next) {</code> — Объявляем обработчик с четырьмя аргументами, включая next.
+- **2** <code>if (res.headersSent) {</code> — Проверяем, не отправлены ли уже заголовки.
+- **3** <code>return next(err);</code> — Передаём ошибку дальше, если ответ уже начался.
+- **4** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **6** <code>if (err.type === &#x27;entity.parse.failed&#x27;) {</code> — Проверяем ошибку разбора JSON от Express.
+- **7** <code>return res.status(400).json({</code> — Начинаем ответ 400.
+- **8** <code>error: { status: 400, message: &#x27;Invalid JSON in request body&#x27; },</code> — Возвращаем понятное сообщение о неверном JSON.
+- **9** <code>});</code> — Закрываем текущий блок, объект, массив или вызов.
+- **10** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **12** <code>console.error(`Request ${req.id}:`, err);</code> — Записываем подробности ошибки в серверный журнал вместе с ID.
+- **13** <code>res.status(500).json({</code> — Начинаем ответ 500.
+- **14** <code>error: {</code> — Начинаем объект ошибки.
+- **15** <code>status: 500,</code> — Указываем статус 500.
+- **16** <code>message: &#x27;Internal server error&#x27;,</code> — Отправляем общее сообщение без стека.
+- **17** <code>requestId: req.id,</code> — Добавляем ID для поиска ошибки в журнале.
+- **18** <code>},</code> — Закрываем текущий блок, объект, массив или вызов.
+- **19** <code>});</code> — Закрываем текущий блок, объект, массив или вызов.
+- **20** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **22** <code>module.exports = errorHandler;</code> — Экспортируем обработчик ошибок.
+
+### src/models/products.model.js
+- **1** <code>const fs = require(&#x27;node:fs/promises&#x27;);</code> — Подключаем асинхронные файловые функции Node.
+- **2** <code>const path = require(&#x27;node:path&#x27;);</code> — Подключаем работу с путями.
+- **3** <code>const { randomUUID } = require(&#x27;node:crypto&#x27;);</code> — Подключаем генератор ID.
+- **5** <code>const dataFile = path.join(__dirname, &#x27;..&#x27;, &#x27;..&#x27;, &#x27;data&#x27;, &#x27;products.json&#x27;);</code> — Строим абсолютный путь к файлу данных от папки модели.
+- **7** <code>const fields = {</code> — Объявляем правила редактируемых полей.
+- **8** <code>name: {</code> — Начинаем правило для названия.
+- **9** <code>required: true,</code> — Название обязательно при создании и замене.
+- **10** <code>check: (value) =&gt; typeof value === &#x27;string&#x27; &amp;&amp; value.trim().length &gt; 0,</code> — Проверяем строку и наличие символов после удаления пробелов.
+- **11** <code>message: &#x27;name must be a non-empty string&#x27;,</code> — Задаём сообщение об ошибке названия.
+- **12** <code>},</code> — Закрываем текущий блок, объект, массив или вызов.
+- **13** <code>category: {</code> — Начинаем правило категории.
+- **14** <code>required: true,</code> — Категория обязательна.
+- **15** <code>check: (value) =&gt; typeof value === &#x27;string&#x27; &amp;&amp; value.trim().length &gt; 0,</code> — Проверяем непустую строку категории.
+- **16** <code>message: &#x27;category must be a non-empty string&#x27;,</code> — Задаём сообщение об ошибке категории.
+- **17** <code>},</code> — Закрываем текущий блок, объект, массив или вызов.
+- **18** <code>price: {</code> — Начинаем правило цены.
+- **19** <code>required: true,</code> — Цена обязательна.
+- **20** <code>check: (value) =&gt; typeof value === &#x27;number&#x27; &amp;&amp; Number.isFinite(value) &amp;&amp; value &gt;= 0,</code> — Проверяем тип, конечность числа и нижнюю границу 0.
+- **21** <code>message: &#x27;price must be a number greater than or equal to 0&#x27;,</code> — Задаём сообщение об ошибке цены.
+- **22** <code>},</code> — Закрываем текущий блок, объект, массив или вызов.
+- **23** <code>inStock: {</code> — Начинаем правило наличия.
+- **24** <code>check: (value) =&gt; typeof value === &#x27;boolean&#x27;,</code> — Если поле передано, оно должно быть boolean.
+- **25** <code>message: &#x27;inStock must be a boolean&#x27;,</code> — Задаём сообщение об ошибке наличия.
+- **26** <code>},</code> — Закрываем текущий блок, объект, массив или вызов.
+- **27** <code>};</code> — Закрываем текущий блок, объект, массив или вызов.
+- **29** <code>function validateProduct(body, { partial = false } = {}) {</code> — Объявляем проверку тела, по умолчанию проверка полная.
+- **30** <code>const errors = [];</code> — Создаём список всех найденных ошибок.
+- **31** <code>const value = {};</code> — Создаём объект разрешённых проверенных полей.
+- **33** <code>if (body === null || typeof body !== &#x27;object&#x27; || Array.isArray(body)) {</code> — Проверяем, что тело является объектом, без массива и null.
+- **34** <code>return { errors: [&#x27;Request body must be a JSON object&#x27;], value };</code> — Возвращаем ошибку формы тела.
+- **35** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **37** <code>for (const [field, rule] of Object.entries(fields)) {</code> — Перебираем имена полей и их правила.
+- **38** <code>if (!Object.hasOwn(body, field)) {</code> — Проверяем, передал ли клиент поле.
+- **39** <code>if (rule.required &amp;&amp; !partial) {</code> — Для полной проверки отмечаем отсутствующее обязательное поле.
+- **40** <code>errors.push(`${field} is required`);</code> — Добавляем сообщение в список ошибок.
+- **41** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **42** <code>continue;</code> — Переходим к следующему полю.
+- **43** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **45** <code>if (!rule.check(body[field])) {</code> — Проверяем значение функцией из правила.
+- **46** <code>errors.push(rule.message);</code> — Добавляем сообщение этого правила.
+- **47** <code>continue;</code> — Переходим к следующему полю.
+- **48** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **50** <code>value[field] = typeof body[field] === &#x27;string&#x27; ? body[field].trim() : body[field];</code> — Копируем проверенное значение и обрезаем пробелы у строк.
+- **51** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **53** <code>return { errors, value };</code> — Возвращаем ошибки и очищенные данные.
+- **54** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **56** <code>async function readAll() {</code> — Объявляем чтение файла.
+- **57** <code>const text = await fs.readFile(dataFile, &#x27;utf8&#x27;);</code> — Читаем текст в UTF-8 без блокировки потока.
+- **58** <code>return JSON.parse(text);</code> — Преобразуем JSON в массив товаров.
+- **59** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **61** <code>async function writeAll(products) {</code> — Объявляем запись массива.
+- **62** <code>const temporaryFile = `${dataFile}.tmp`;</code> — Выбираем временный файл рядом с основным.
+- **63** <code>await fs.writeFile(temporaryFile, JSON.stringify(products, null, 2), &#x27;utf8&#x27;);</code> — Записываем форматированный JSON во временный файл.
+- **64** <code>await fs.rename(temporaryFile, dataFile);</code> — Переименовываем файл, чтобы читатель не увидел неполную запись.
+- **65** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **67** <code>// Keep changes in order so two requests cannot overwrite each other.</code> — Комментарий объясняет назначение очереди.
+- **68** <code>let queue = Promise.resolve();</code> — Начинаем с выполненного Promise.
+- **70** <code>function withLock(task) {</code> — Объявляем последовательное выполнение изменений.
+- **71** <code>const result = queue.then(task);</code> — Запускаем задачу после предыдущей.
+- **72** <code>queue = result.catch(() =&gt; {});</code> — Восстанавливаем очередь после ошибки, сохраняя ошибку в result.
+- **73** <code>return result;</code> — Возвращаем результат конкретной задачи вызывающему коду.
+- **74** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **76** <code>async function findAll(category) {</code> — Объявляем получение списка с необязательной категорией.
+- **77** <code>const products = await readAll();</code> — Читаем товары.
+- **78** <code>if (typeof category !== &#x27;string&#x27;) {</code> — Проверяем тип фильтра.
+- **79** <code>return products;</code> — Без строкового фильтра возвращаем весь список.
+- **80** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **81** <code>return products.filter((product) =&gt; product.category.toLowerCase() === category.toLowerCase());</code> — Оставляем товары с совпадающей категорией без учёта регистра.
+- **82** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **84** <code>async function findById(id) {</code> — Объявляем поиск по ID.
+- **85** <code>const products = await readAll();</code> — Читаем массив.
+- **86** <code>return products.find((product) =&gt; product.id === id) || null;</code> — Возвращаем найденный товар или null.
+- **87** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **89** <code>async function create(value) {</code> — Объявляем создание товара.
+- **90** <code>return withLock(async () =&gt; {</code> — Выполняем изменение в очереди.
+- **91** <code>const products = await readAll();</code> — Читаем актуальный массив внутри очереди.
+- **92** <code>const now = new Date().toISOString();</code> — Получаем текущую дату в формате ISO.
+- **93** <code>const product = { id: randomUUID(), ...value, createdAt: now, updatedAt: now };</code> — Создаём товар с ID, полями и датами.
+- **94** <code>products.push(product);</code> — Добавляем товар в массив.
+- **95** <code>await writeAll(products);</code> — Ждём сохранения файла.
+- **96** <code>return product;</code> — Возвращаем созданный товар.
+- **97** <code>});</code> — Закрываем задачу очереди.
+- **98** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **100** <code>async function update(id, value, partial) {</code> — Объявляем обновление с режимом partial.
+- **101** <code>return withLock(async () =&gt; {</code> — Ставим изменение в очередь.
+- **102** <code>const products = await readAll();</code> — Читаем актуальные данные.
+- **103** <code>const index = products.findIndex((product) =&gt; product.id === id);</code> — Ищем индекс товара.
+- **104** <code>if (index === -1) {</code> — Проверяем отсутствие товара.
+- **105** <code>return null;</code> — Возвращаем null для ответа 404.
+- **106** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **108** <code>const current = products[index];</code> — Берём текущий товар.
+- **109** <code>const base = partial ? current : { id: current.id, createdAt: current.createdAt };</code> — При PATCH сохраняем все поля, при PUT оставляем только ID и дату создания.
+- **110** <code>const updated = { ...base, ...value, updatedAt: new Date().toISOString() };</code> — Объединяем основу с новыми полями и обновляем дату.
+- **111** <code>products[index] = updated;</code> — Заменяем товар в массиве.
+- **112** <code>await writeAll(products);</code> — Сохраняем массив.
+- **113** <code>return updated;</code> — Возвращаем обновлённый товар.
+- **114** <code>});</code> — Закрываем задачу очереди.
+- **115** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **117** <code>async function remove(id) {</code> — Объявляем удаление.
+- **118** <code>return withLock(async () =&gt; {</code> — Выполняем удаление в очереди.
+- **119** <code>const products = await readAll();</code> — Читаем массив.
+- **120** <code>const index = products.findIndex((product) =&gt; product.id === id);</code> — Ищем индекс по ID.
+- **121** <code>if (index === -1) {</code> — Проверяем отсутствие товара.
+- **122** <code>return false;</code> — Сообщаем об отсутствии через false.
+- **123** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **124** <code>products.splice(index, 1);</code> — Удаляем один элемент по индексу.
+- **125** <code>await writeAll(products);</code> — Сохраняем оставшиеся товары.
+- **126** <code>return true;</code> — Сообщаем об успешном удалении.
+- **127** <code>});</code> — Закрываем задачу очереди.
+- **128** <code>}</code> — Закрываем текущий блок, объект, массив или вызов.
+- **130** <code>module.exports = { validateProduct, findAll, findById, create, update, remove };</code> — Экспортируем функции модели.
+
+## 5. Конфигурация и данные
+
+### package.json
+Повторяющиеся строки описывают элементы массива или свойства объекта.
+
+- **1** <code>{</code> — Начинаем объект или массив.
+- **2** <code>&quot;name&quot;: &quot;assignment2-kereitbayev&quot;,</code> — Название товара или запроса
+- **3** <code>&quot;version&quot;: &quot;1.0.0&quot;,</code> — Версия проекта
+- **4** <code>&quot;private&quot;: true,</code> — Запрещает случайную публикацию в npm
+- **5** <code>&quot;description&quot;: &quot;Products REST API with Express&quot;,</code> — Описание проекта
+- **6** <code>&quot;main&quot;: &quot;src/server.js&quot;,</code> — Точка входа пакета
+- **7** <code>&quot;scripts&quot;: {</code> — Команды npm
+- **8** <code>&quot;start&quot;: &quot;node src/server.js&quot;,</code> — Команда обычного запуска
+- **9** <code>&quot;dev&quot;: &quot;node --watch src/server.js&quot;</code> — Команда запуска с наблюдением за файлами
+- **10** <code>},</code> — Закрываем объект или массив.
+- **11** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **12** <code>&quot;node&quot;: &quot;&gt;=22&quot;</code> — Минимальная версия Node.js
+- **13** <code>},</code> — Закрываем объект или массив.
+- **14** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **15** <code>&quot;express&quot;: &quot;^5.3.0&quot;</code> — Версия Express
+- **16** <code>}</code> — Закрываем объект или массив.
+- **17** <code>}</code> — Закрываем объект или массив.
+
+### data/products.json
+Повторяющиеся строки описывают элементы массива или свойства объекта.
+
+- **1** <code>[</code> — Начинаем объект или массив.
+- **2** <code>{</code> — Начинаем объект или массив.
+- **3** <code>&quot;id&quot;: &quot;9d0276ba-3cb5-41dd-8b8b-ac263ae3bd47&quot;,</code> — Уникальный идентификатор товара
+- **4** <code>&quot;name&quot;: &quot;Wireless Mouse&quot;,</code> — Название товара или запроса
+- **5** <code>&quot;category&quot;: &quot;Electronics&quot;,</code> — Категория товара
+- **6** <code>&quot;price&quot;: 19.99,</code> — Цена товара
+- **7** <code>&quot;inStock&quot;: true,</code> — Признак наличия товара
+- **8** <code>&quot;createdAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;,</code> — Дата создания
+- **9** <code>&quot;updatedAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;</code> — Дата изменения
+- **10** <code>},</code> — Закрываем объект или массив.
+- **11** <code>{</code> — Начинаем объект или массив.
+- **12** <code>&quot;id&quot;: &quot;ee119124-a5a8-4dfd-b5a5-0005fe53c4db&quot;,</code> — Уникальный идентификатор товара
+- **13** <code>&quot;name&quot;: &quot;Mechanical Keyboard&quot;,</code> — Название товара или запроса
+- **14** <code>&quot;category&quot;: &quot;Electronics&quot;,</code> — Категория товара
+- **15** <code>&quot;price&quot;: 89.5,</code> — Цена товара
+- **16** <code>&quot;inStock&quot;: true,</code> — Признак наличия товара
+- **17** <code>&quot;createdAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;,</code> — Дата создания
+- **18** <code>&quot;updatedAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;</code> — Дата изменения
+- **19** <code>},</code> — Закрываем объект или массив.
+- **20** <code>{</code> — Начинаем объект или массив.
+- **21** <code>&quot;id&quot;: &quot;6ae8f166-5fad-48fc-907d-53d9b5ac1167&quot;,</code> — Уникальный идентификатор товара
+- **22** <code>&quot;name&quot;: &quot;Notebook A5&quot;,</code> — Название товара или запроса
+- **23** <code>&quot;category&quot;: &quot;Stationery&quot;,</code> — Категория товара
+- **24** <code>&quot;price&quot;: 3.2,</code> — Цена товара
+- **25** <code>&quot;inStock&quot;: true,</code> — Признак наличия товара
+- **26** <code>&quot;createdAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;,</code> — Дата создания
+- **27** <code>&quot;updatedAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;</code> — Дата изменения
+- **28** <code>},</code> — Закрываем объект или массив.
+- **29** <code>{</code> — Начинаем объект или массив.
+- **30** <code>&quot;id&quot;: &quot;419e148c-82f1-4283-a04d-cae036410316&quot;,</code> — Уникальный идентификатор товара
+- **31** <code>&quot;name&quot;: &quot;Water Bottle 1L&quot;,</code> — Название товара или запроса
+- **32** <code>&quot;category&quot;: &quot;Sports&quot;,</code> — Категория товара
+- **33** <code>&quot;price&quot;: 12,</code> — Цена товара
+- **34** <code>&quot;inStock&quot;: false,</code> — Признак наличия товара
+- **35** <code>&quot;createdAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;,</code> — Дата создания
+- **36** <code>&quot;updatedAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;</code> — Дата изменения
+- **37** <code>},</code> — Закрываем объект или массив.
+- **38** <code>{</code> — Начинаем объект или массив.
+- **39** <code>&quot;id&quot;: &quot;72659264-6671-4eb6-98dc-6fb312642909&quot;,</code> — Уникальный идентификатор товара
+- **40** <code>&quot;name&quot;: &quot;Desk Lamp&quot;,</code> — Название товара или запроса
+- **41** <code>&quot;category&quot;: &quot;Home&quot;,</code> — Категория товара
+- **42** <code>&quot;price&quot;: 24.75,</code> — Цена товара
+- **43** <code>&quot;inStock&quot;: true,</code> — Признак наличия товара
+- **44** <code>&quot;createdAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;,</code> — Дата создания
+- **45** <code>&quot;updatedAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;</code> — Дата изменения
+- **46** <code>},</code> — Закрываем объект или массив.
+- **47** <code>{</code> — Начинаем объект или массив.
+- **48** <code>&quot;id&quot;: &quot;5fd0701e-d38c-45b0-8609-5e56c1dbc283&quot;,</code> — Уникальный идентификатор товара
+- **49** <code>&quot;name&quot;: &quot;Yoga Mat&quot;,</code> — Название товара или запроса
+- **50** <code>&quot;category&quot;: &quot;Sports&quot;,</code> — Категория товара
+- **51** <code>&quot;price&quot;: 29.9,</code> — Цена товара
+- **52** <code>&quot;inStock&quot;: false,</code> — Признак наличия товара
+- **53** <code>&quot;createdAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;,</code> — Дата создания
+- **54** <code>&quot;updatedAt&quot;: &quot;2026-12-01T09:00:00.000Z&quot;</code> — Дата изменения
+- **55** <code>}</code> — Закрываем объект или массив.
+- **56** <code>]</code> — Закрываем объект или массив.
+
+### postman/assignment2.postman_collection.json
+Повторяющиеся строки описывают элементы массива или свойства объекта.
+
+- **1** <code>{</code> — Начинаем объект или массив.
+- **2** <code>&quot;info&quot;: {</code> — Метаданные коллекции
+- **3** <code>&quot;name&quot;: &quot;Assignment 2 - Products API&quot;,</code> — Читаемое имя элемента коллекции
+- **4** <code>&quot;schema&quot;: &quot;https://schema.getpostman.com/json/collection/v2.1.0/collection.json&quot;</code> — Адрес схемы формата Postman
+- **5** <code>},</code> — Закрываем объект или массив.
+- **6** <code>&quot;variable&quot;: [</code> — Переменные коллекции
+- **7** <code>{</code> — Начинаем объект или массив.
+- **8** <code>&quot;key&quot;: &quot;baseUrl&quot;,</code> — Имя переменной или заголовка
+- **9** <code>&quot;value&quot;: &quot;http://localhost:3000&quot;</code> — Значение переменной или заголовка
+- **10** <code>},</code> — Закрываем объект или массив.
+- **11** <code>{</code> — Начинаем объект или массив.
+- **12** <code>&quot;key&quot;: &quot;productId&quot;,</code> — Имя переменной или заголовка
+- **13** <code>&quot;value&quot;: &quot;&quot;</code> — Значение переменной или заголовка
+- **14** <code>}</code> — Закрываем объект или массив.
+- **15** <code>],</code> — Закрываем объект или массив.
+- **16** <code>&quot;item&quot;: [</code> — Список запросов
+- **17** <code>{</code> — Начинаем объект или массив.
+- **18** <code>&quot;name&quot;: &quot;GET API info&quot;,</code> — Читаемое имя элемента коллекции
+- **19** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **20** <code>&quot;method&quot;: &quot;GET&quot;,</code> — HTTP-метод
+- **21** <code>&quot;header&quot;: [],</code> — Список заголовков
+- **22** <code>&quot;url&quot;: &quot;{{baseUrl}}/&quot;</code> — Адрес запроса
+- **23** <code>},</code> — Закрываем объект или массив.
+- **24** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **25** <code>{</code> — Начинаем объект или массив.
+- **26** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **27** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **28** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **29** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **30** <code>&quot;pm.test(\&quot;Status 200\&quot;, () =&gt; pm.response.to.have.status(200));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **31** <code>]</code> — Закрываем объект или массив.
+- **32** <code>}</code> — Закрываем объект или массив.
+- **33** <code>}</code> — Закрываем объект или массив.
+- **34** <code>]</code> — Закрываем объект или массив.
+- **35** <code>},</code> — Закрываем объект или массив.
+- **36** <code>{</code> — Начинаем объект или массив.
+- **37** <code>&quot;name&quot;: &quot;GET products&quot;,</code> — Читаемое имя элемента коллекции
+- **38** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **39** <code>&quot;method&quot;: &quot;GET&quot;,</code> — HTTP-метод
+- **40** <code>&quot;header&quot;: [],</code> — Список заголовков
+- **41** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products&quot;</code> — Адрес запроса
+- **42** <code>},</code> — Закрываем объект или массив.
+- **43** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **44** <code>{</code> — Начинаем объект или массив.
+- **45** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **46** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **47** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **48** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **49** <code>&quot;pm.test(\&quot;Status 200\&quot;, () =&gt; pm.response.to.have.status(200));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **50** <code>]</code> — Закрываем объект или массив.
+- **51** <code>}</code> — Закрываем объект или массив.
+- **52** <code>}</code> — Закрываем объект или массив.
+- **53** <code>]</code> — Закрываем объект или массив.
+- **54** <code>},</code> — Закрываем объект или массив.
+- **55** <code>{</code> — Начинаем объект или массив.
+- **56** <code>&quot;name&quot;: &quot;GET by category&quot;,</code> — Читаемое имя элемента коллекции
+- **57** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **58** <code>&quot;method&quot;: &quot;GET&quot;,</code> — HTTP-метод
+- **59** <code>&quot;header&quot;: [],</code> — Список заголовков
+- **60** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products?category=electronics&quot;</code> — Адрес запроса
+- **61** <code>},</code> — Закрываем объект или массив.
+- **62** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **63** <code>{</code> — Начинаем объект или массив.
+- **64** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **65** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **66** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **67** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **68** <code>&quot;pm.test(\&quot;Status 200\&quot;, () =&gt; pm.response.to.have.status(200));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **69** <code>]</code> — Закрываем объект или массив.
+- **70** <code>}</code> — Закрываем объект или массив.
+- **71** <code>}</code> — Закрываем объект или массив.
+- **72** <code>]</code> — Закрываем объект или массив.
+- **73** <code>},</code> — Закрываем объект или массив.
+- **74** <code>{</code> — Начинаем объект или массив.
+- **75** <code>&quot;name&quot;: &quot;POST create product&quot;,</code> — Читаемое имя элемента коллекции
+- **76** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **77** <code>&quot;method&quot;: &quot;POST&quot;,</code> — HTTP-метод
+- **78** <code>&quot;header&quot;: [</code> — Список заголовков
+- **79** <code>{</code> — Начинаем объект или массив.
+- **80** <code>&quot;key&quot;: &quot;Content-Type&quot;,</code> — Имя переменной или заголовка
+- **81** <code>&quot;value&quot;: &quot;application/json&quot;</code> — Значение переменной или заголовка
+- **82** <code>}</code> — Закрываем объект или массив.
+- **83** <code>],</code> — Закрываем объект или массив.
+- **84** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products&quot;,</code> — Адрес запроса
+- **85** <code>&quot;body&quot;: {</code> — Тело запроса
+- **86** <code>&quot;mode&quot;: &quot;raw&quot;,</code> — Способ передачи тела
+- **87** <code>&quot;raw&quot;: &quot;{\n  \&quot;name\&quot;: \&quot;USB Cable\&quot;,\n  \&quot;category\&quot;: \&quot;Electronics\&quot;,\n  \&quot;price\&quot;: 4.5,\n  \&quot;inStock\&quot;: true\n}&quot;</code> — Текст тела
+- **88** <code>}</code> — Закрываем объект или массив.
+- **89** <code>},</code> — Закрываем объект или массив.
+- **90** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **91** <code>{</code> — Начинаем объект или массив.
+- **92** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **93** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **94** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **95** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **96** <code>&quot;pm.test(\&quot;Status 201\&quot;, () =&gt; pm.response.to.have.status(201));&quot;,</code> — Элемент массива или строка скрипта проверки.
+- **97** <code>&quot;if (pm.response.code === 201) pm.collectionVariables.set(\&quot;productId\&quot;, pm.response.json().data.id);&quot;</code> — Элемент массива или строка скрипта проверки.
+- **98** <code>]</code> — Закрываем объект или массив.
+- **99** <code>}</code> — Закрываем объект или массив.
+- **100** <code>}</code> — Закрываем объект или массив.
+- **101** <code>]</code> — Закрываем объект или массив.
+- **102** <code>},</code> — Закрываем объект или массив.
+- **103** <code>{</code> — Начинаем объект или массив.
+- **104** <code>&quot;name&quot;: &quot;GET one product&quot;,</code> — Читаемое имя элемента коллекции
+- **105** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **106** <code>&quot;method&quot;: &quot;GET&quot;,</code> — HTTP-метод
+- **107** <code>&quot;header&quot;: [],</code> — Список заголовков
+- **108** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products/{{productId}}&quot;</code> — Адрес запроса
+- **109** <code>},</code> — Закрываем объект или массив.
+- **110** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **111** <code>{</code> — Начинаем объект или массив.
+- **112** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **113** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **114** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **115** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **116** <code>&quot;pm.test(\&quot;Status 200\&quot;, () =&gt; pm.response.to.have.status(200));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **117** <code>]</code> — Закрываем объект или массив.
+- **118** <code>}</code> — Закрываем объект или массив.
+- **119** <code>}</code> — Закрываем объект или массив.
+- **120** <code>]</code> — Закрываем объект или массив.
+- **121** <code>},</code> — Закрываем объект или массив.
+- **122** <code>{</code> — Начинаем объект или массив.
+- **123** <code>&quot;name&quot;: &quot;PUT replace product&quot;,</code> — Читаемое имя элемента коллекции
+- **124** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **125** <code>&quot;method&quot;: &quot;PUT&quot;,</code> — HTTP-метод
+- **126** <code>&quot;header&quot;: [</code> — Список заголовков
+- **127** <code>{</code> — Начинаем объект или массив.
+- **128** <code>&quot;key&quot;: &quot;Content-Type&quot;,</code> — Имя переменной или заголовка
+- **129** <code>&quot;value&quot;: &quot;application/json&quot;</code> — Значение переменной или заголовка
+- **130** <code>}</code> — Закрываем объект или массив.
+- **131** <code>],</code> — Закрываем объект или массив.
+- **132** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products/{{productId}}&quot;,</code> — Адрес запроса
+- **133** <code>&quot;body&quot;: {</code> — Тело запроса
+- **134** <code>&quot;mode&quot;: &quot;raw&quot;,</code> — Способ передачи тела
+- **135** <code>&quot;raw&quot;: &quot;{\n  \&quot;name\&quot;: \&quot;USB-C Cable\&quot;,\n  \&quot;category\&quot;: \&quot;Electronics\&quot;,\n  \&quot;price\&quot;: 6,\n  \&quot;inStock\&quot;: true\n}&quot;</code> — Текст тела
+- **136** <code>}</code> — Закрываем объект или массив.
+- **137** <code>},</code> — Закрываем объект или массив.
+- **138** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **139** <code>{</code> — Начинаем объект или массив.
+- **140** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **141** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **142** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **143** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **144** <code>&quot;pm.test(\&quot;Status 200\&quot;, () =&gt; pm.response.to.have.status(200));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **145** <code>]</code> — Закрываем объект или массив.
+- **146** <code>}</code> — Закрываем объект или массив.
+- **147** <code>}</code> — Закрываем объект или массив.
+- **148** <code>]</code> — Закрываем объект или массив.
+- **149** <code>},</code> — Закрываем объект или массив.
+- **150** <code>{</code> — Начинаем объект или массив.
+- **151** <code>&quot;name&quot;: &quot;PATCH change price&quot;,</code> — Читаемое имя элемента коллекции
+- **152** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **153** <code>&quot;method&quot;: &quot;PATCH&quot;,</code> — HTTP-метод
+- **154** <code>&quot;header&quot;: [</code> — Список заголовков
+- **155** <code>{</code> — Начинаем объект или массив.
+- **156** <code>&quot;key&quot;: &quot;Content-Type&quot;,</code> — Имя переменной или заголовка
+- **157** <code>&quot;value&quot;: &quot;application/json&quot;</code> — Значение переменной или заголовка
+- **158** <code>}</code> — Закрываем объект или массив.
+- **159** <code>],</code> — Закрываем объект или массив.
+- **160** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products/{{productId}}&quot;,</code> — Адрес запроса
+- **161** <code>&quot;body&quot;: {</code> — Тело запроса
+- **162** <code>&quot;mode&quot;: &quot;raw&quot;,</code> — Способ передачи тела
+- **163** <code>&quot;raw&quot;: &quot;{\n  \&quot;price\&quot;: 5.25\n}&quot;</code> — Текст тела
+- **164** <code>}</code> — Закрываем объект или массив.
+- **165** <code>},</code> — Закрываем объект или массив.
+- **166** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **167** <code>{</code> — Начинаем объект или массив.
+- **168** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **169** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **170** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **171** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **172** <code>&quot;pm.test(\&quot;Status 200\&quot;, () =&gt; pm.response.to.have.status(200));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **173** <code>]</code> — Закрываем объект или массив.
+- **174** <code>}</code> — Закрываем объект или массив.
+- **175** <code>}</code> — Закрываем объект или массив.
+- **176** <code>]</code> — Закрываем объект или массив.
+- **177** <code>},</code> — Закрываем объект или массив.
+- **178** <code>{</code> — Начинаем объект или массив.
+- **179** <code>&quot;name&quot;: &quot;DELETE product&quot;,</code> — Читаемое имя элемента коллекции
+- **180** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **181** <code>&quot;method&quot;: &quot;DELETE&quot;,</code> — HTTP-метод
+- **182** <code>&quot;header&quot;: [],</code> — Список заголовков
+- **183** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products/{{productId}}&quot;</code> — Адрес запроса
+- **184** <code>},</code> — Закрываем объект или массив.
+- **185** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **186** <code>{</code> — Начинаем объект или массив.
+- **187** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **188** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **189** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **190** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **191** <code>&quot;pm.test(\&quot;Status 204\&quot;, () =&gt; pm.response.to.have.status(204));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **192** <code>]</code> — Закрываем объект или массив.
+- **193** <code>}</code> — Закрываем объект или массив.
+- **194** <code>}</code> — Закрываем объект или массив.
+- **195** <code>]</code> — Закрываем объект или массив.
+- **196** <code>},</code> — Закрываем объект или массив.
+- **197** <code>{</code> — Начинаем объект или массив.
+- **198** <code>&quot;name&quot;: &quot;400 invalid JSON&quot;,</code> — Читаемое имя элемента коллекции
+- **199** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **200** <code>&quot;method&quot;: &quot;POST&quot;,</code> — HTTP-метод
+- **201** <code>&quot;header&quot;: [</code> — Список заголовков
+- **202** <code>{</code> — Начинаем объект или массив.
+- **203** <code>&quot;key&quot;: &quot;Content-Type&quot;,</code> — Имя переменной или заголовка
+- **204** <code>&quot;value&quot;: &quot;application/json&quot;</code> — Значение переменной или заголовка
+- **205** <code>}</code> — Закрываем объект или массив.
+- **206** <code>],</code> — Закрываем объект или массив.
+- **207** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products&quot;,</code> — Адрес запроса
+- **208** <code>&quot;body&quot;: {</code> — Тело запроса
+- **209** <code>&quot;mode&quot;: &quot;raw&quot;,</code> — Способ передачи тела
+- **210** <code>&quot;raw&quot;: &quot;{oops&quot;</code> — Текст тела
+- **211** <code>}</code> — Закрываем объект или массив.
+- **212** <code>},</code> — Закрываем объект или массив.
+- **213** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **214** <code>{</code> — Начинаем объект или массив.
+- **215** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **216** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **217** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **218** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **219** <code>&quot;pm.test(\&quot;Status 400\&quot;, () =&gt; pm.response.to.have.status(400));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **220** <code>]</code> — Закрываем объект или массив.
+- **221** <code>}</code> — Закрываем объект или массив.
+- **222** <code>}</code> — Закрываем объект или массив.
+- **223** <code>]</code> — Закрываем объект или массив.
+- **224** <code>},</code> — Закрываем объект или массив.
+- **225** <code>{</code> — Начинаем объект или массив.
+- **226** <code>&quot;name&quot;: &quot;400 validation&quot;,</code> — Читаемое имя элемента коллекции
+- **227** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **228** <code>&quot;method&quot;: &quot;POST&quot;,</code> — HTTP-метод
+- **229** <code>&quot;header&quot;: [</code> — Список заголовков
+- **230** <code>{</code> — Начинаем объект или массив.
+- **231** <code>&quot;key&quot;: &quot;Content-Type&quot;,</code> — Имя переменной или заголовка
+- **232** <code>&quot;value&quot;: &quot;application/json&quot;</code> — Значение переменной или заголовка
+- **233** <code>}</code> — Закрываем объект или массив.
+- **234** <code>],</code> — Закрываем объект или массив.
+- **235** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products&quot;,</code> — Адрес запроса
+- **236** <code>&quot;body&quot;: {</code> — Тело запроса
+- **237** <code>&quot;mode&quot;: &quot;raw&quot;,</code> — Способ передачи тела
+- **238** <code>&quot;raw&quot;: &quot;{\n  \&quot;price\&quot;: -1,\n  \&quot;inStock\&quot;: \&quot;yes\&quot;\n}&quot;</code> — Текст тела
+- **239** <code>}</code> — Закрываем объект или массив.
+- **240** <code>},</code> — Закрываем объект или массив.
+- **241** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **242** <code>{</code> — Начинаем объект или массив.
+- **243** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **244** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **245** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **246** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **247** <code>&quot;pm.test(\&quot;Status 400\&quot;, () =&gt; pm.response.to.have.status(400));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **248** <code>]</code> — Закрываем объект или массив.
+- **249** <code>}</code> — Закрываем объект или массив.
+- **250** <code>}</code> — Закрываем объект или массив.
+- **251** <code>]</code> — Закрываем объект или массив.
+- **252** <code>},</code> — Закрываем объект или массив.
+- **253** <code>{</code> — Начинаем объект или массив.
+- **254** <code>&quot;name&quot;: &quot;404 product not found&quot;,</code> — Читаемое имя элемента коллекции
+- **255** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **256** <code>&quot;method&quot;: &quot;GET&quot;,</code> — HTTP-метод
+- **257** <code>&quot;header&quot;: [],</code> — Список заголовков
+- **258** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products/does-not-exist&quot;</code> — Адрес запроса
+- **259** <code>},</code> — Закрываем объект или массив.
+- **260** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **261** <code>{</code> — Начинаем объект или массив.
+- **262** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **263** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **264** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **265** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **266** <code>&quot;pm.test(\&quot;Status 404\&quot;, () =&gt; pm.response.to.have.status(404));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **267** <code>]</code> — Закрываем объект или массив.
+- **268** <code>}</code> — Закрываем объект или массив.
+- **269** <code>}</code> — Закрываем объект или массив.
+- **270** <code>]</code> — Закрываем объект или массив.
+- **271** <code>},</code> — Закрываем объект или массив.
+- **272** <code>{</code> — Начинаем объект или массив.
+- **273** <code>&quot;name&quot;: &quot;405 method not allowed&quot;,</code> — Читаемое имя элемента коллекции
+- **274** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **275** <code>&quot;method&quot;: &quot;DELETE&quot;,</code> — HTTP-метод
+- **276** <code>&quot;header&quot;: [],</code> — Список заголовков
+- **277** <code>&quot;url&quot;: &quot;{{baseUrl}}/api/products&quot;</code> — Адрес запроса
+- **278** <code>},</code> — Закрываем объект или массив.
+- **279** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **280** <code>{</code> — Начинаем объект или массив.
+- **281** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **282** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **283** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **284** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **285** <code>&quot;pm.test(\&quot;Status 405\&quot;, () =&gt; pm.response.to.have.status(405));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **286** <code>]</code> — Закрываем объект или массив.
+- **287** <code>}</code> — Закрываем объект или массив.
+- **288** <code>}</code> — Закрываем объект или массив.
+- **289** <code>]</code> — Закрываем объект или массив.
+- **290** <code>},</code> — Закрываем объект или массив.
+- **291** <code>{</code> — Начинаем объект или массив.
+- **292** <code>&quot;name&quot;: &quot;404 unknown path&quot;,</code> — Читаемое имя элемента коллекции
+- **293** <code>&quot;request&quot;: {</code> — Настройки HTTP-запроса
+- **294** <code>&quot;method&quot;: &quot;GET&quot;,</code> — HTTP-метод
+- **295** <code>&quot;header&quot;: [],</code> — Список заголовков
+- **296** <code>&quot;url&quot;: &quot;{{baseUrl}}/unknown&quot;</code> — Адрес запроса
+- **297** <code>},</code> — Закрываем объект или массив.
+- **298** <code>&quot;event&quot;: [</code> — Обработчики событий Postman
+- **299** <code>{</code> — Начинаем объект или массив.
+- **300** <code>&quot;listen&quot;: &quot;test&quot;,</code> — Событие запуска скрипта
+- **301** <code>&quot;script&quot;: {</code> — Скрипт проверки ответа
+- **302** <code>&quot;type&quot;: &quot;text/javascript&quot;,</code> — Тип скрипта
+- **303** <code>&quot;exec&quot;: [</code> — Строки скрипта
+- **304** <code>&quot;pm.test(\&quot;Status 404\&quot;, () =&gt; pm.response.to.have.status(404));&quot;</code> — Элемент массива или строка скрипта проверки.
+- **305** <code>]</code> — Закрываем объект или массив.
+- **306** <code>}</code> — Закрываем объект или массив.
+- **307** <code>}</code> — Закрываем объект или массив.
+- **308** <code>]</code> — Закрываем объект или массив.
+- **309** <code>}</code> — Закрываем объект или массив.
+- **310** <code>]</code> — Закрываем объект или массив.
+- **311** <code>}</code> — Закрываем объект или массив.
+
+<details><summary>Строки package-lock.json</summary>
+
+
+### package-lock.json
+Повторяющиеся строки описывают элементы массива или свойства объекта.
+
+- **1** <code>{</code> — Начинаем объект или массив.
+- **2** <code>&quot;name&quot;: &quot;assignment2-kereitbayev&quot;,</code> — Имя пакета
+- **3** <code>&quot;version&quot;: &quot;1.0.0&quot;,</code> — Версия проекта
+- **4** <code>&quot;lockfileVersion&quot;: 3,</code> — Версия формата lock-файла npm
+- **5** <code>&quot;requires&quot;: true,</code> — Отмечает наличие зависимостей
+- **6** <code>&quot;packages&quot;: {</code> — Описание установленных пакетов
+- **7** <code>&quot;&quot;: {</code> — Элемент массива или строка скрипта проверки.
+- **8** <code>&quot;name&quot;: &quot;assignment2-kereitbayev&quot;,</code> — Имя пакета
+- **9** <code>&quot;version&quot;: &quot;1.0.0&quot;,</code> — Версия проекта
+- **10** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **11** <code>&quot;express&quot;: &quot;^5.3.0&quot;</code> — Версия Express
+- **12** <code>},</code> — Закрываем объект или массив.
+- **13** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **14** <code>&quot;node&quot;: &quot;&gt;=22&quot;</code> — Минимальная версия Node.js
+- **15** <code>}</code> — Закрываем объект или массив.
+- **16** <code>},</code> — Закрываем объект или массив.
+- **17** <code>&quot;node_modules/accepts&quot;: {</code> — Запись установленного пакета по его пути
+- **18** <code>&quot;version&quot;: &quot;2.0.0&quot;,</code> — Версия проекта
+- **19** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/accepts/-/accepts-2.0.0.tgz&quot;,</code> — Адрес архива пакета
+- **20** <code>&quot;integrity&quot;: &quot;sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==&quot;,</code> — Контрольная сумма архива
+- **21** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **22** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **23** <code>&quot;mime-types&quot;: &quot;^3.0.0&quot;,</code> — Свойство mime-types
+- **24** <code>&quot;negotiator&quot;: &quot;^1.0.0&quot;</code> — Свойство negotiator
+- **25** <code>},</code> — Закрываем объект или массив.
+- **26** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **27** <code>&quot;node&quot;: &quot;&gt;= 0.6&quot;</code> — Минимальная версия Node.js
+- **28** <code>}</code> — Закрываем объект или массив.
+- **29** <code>},</code> — Закрываем объект или массив.
+- **30** <code>&quot;node_modules/body-parser&quot;: {</code> — Запись установленного пакета по его пути
+- **31** <code>&quot;version&quot;: &quot;2.4.0&quot;,</code> — Версия проекта
+- **32** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/body-parser/-/body-parser-2.4.0.tgz&quot;,</code> — Адрес архива пакета
+- **33** <code>&quot;integrity&quot;: &quot;sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==&quot;,</code> — Контрольная сумма архива
+- **34** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **35** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **36** <code>&quot;bytes&quot;: &quot;^3.1.2&quot;,</code> — Свойство bytes
+- **37** <code>&quot;content-type&quot;: &quot;^2.1.0&quot;,</code> — Свойство content-type
+- **38** <code>&quot;debug&quot;: &quot;^4.4.3&quot;,</code> — Свойство debug
+- **39** <code>&quot;http-errors&quot;: &quot;^2.0.1&quot;,</code> — Свойство http-errors
+- **40** <code>&quot;iconv-lite&quot;: &quot;^0.7.3&quot;,</code> — Свойство iconv-lite
+- **41** <code>&quot;on-finished&quot;: &quot;^2.4.1&quot;,</code> — Свойство on-finished
+- **42** <code>&quot;qs&quot;: &quot;^6.16.1&quot;,</code> — Свойство qs
+- **43** <code>&quot;raw-body&quot;: &quot;^3.0.2&quot;,</code> — Свойство raw-body
+- **44** <code>&quot;type-is&quot;: &quot;^2.1.0&quot;</code> — Свойство type-is
+- **45** <code>},</code> — Закрываем объект или массив.
+- **46** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **47** <code>&quot;node&quot;: &quot;&gt;=18&quot;</code> — Минимальная версия Node.js
+- **48** <code>},</code> — Закрываем объект или массив.
+- **49** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **50** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **51** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **52** <code>}</code> — Закрываем объект или массив.
+- **53** <code>},</code> — Закрываем объект или массив.
+- **54** <code>&quot;node_modules/bytes&quot;: {</code> — Запись установленного пакета по его пути
+- **55** <code>&quot;version&quot;: &quot;3.1.2&quot;,</code> — Версия проекта
+- **56** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/bytes/-/bytes-3.1.2.tgz&quot;,</code> — Адрес архива пакета
+- **57** <code>&quot;integrity&quot;: &quot;sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==&quot;,</code> — Контрольная сумма архива
+- **58** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **59** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **60** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **61** <code>}</code> — Закрываем объект или массив.
+- **62** <code>},</code> — Закрываем объект или массив.
+- **63** <code>&quot;node_modules/call-bind-apply-helpers&quot;: {</code> — Запись установленного пакета по его пути
+- **64** <code>&quot;version&quot;: &quot;1.0.2&quot;,</code> — Версия проекта
+- **65** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/call-bind-apply-helpers/-/call-bind-apply-helpers-1.0.2.tgz&quot;,</code> — Адрес архива пакета
+- **66** <code>&quot;integrity&quot;: &quot;sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ==&quot;,</code> — Контрольная сумма архива
+- **67** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **68** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **69** <code>&quot;es-errors&quot;: &quot;^1.3.0&quot;,</code> — Свойство es-errors
+- **70** <code>&quot;function-bind&quot;: &quot;^1.1.2&quot;</code> — Свойство function-bind
+- **71** <code>},</code> — Закрываем объект или массив.
+- **72** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **73** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **74** <code>}</code> — Закрываем объект или массив.
+- **75** <code>},</code> — Закрываем объект или массив.
+- **76** <code>&quot;node_modules/call-bound&quot;: {</code> — Запись установленного пакета по его пути
+- **77** <code>&quot;version&quot;: &quot;1.0.4&quot;,</code> — Версия проекта
+- **78** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/call-bound/-/call-bound-1.0.4.tgz&quot;,</code> — Адрес архива пакета
+- **79** <code>&quot;integrity&quot;: &quot;sha512-+ys997U96po4Kx/ABpBCqhA9EuxJaQWDQg7295H4hBphv3IZg0boBKuwYpt4YXp6MZ5AmZQnU/tyMTlRpaSejg==&quot;,</code> — Контрольная сумма архива
+- **80** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **81** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **82** <code>&quot;call-bind-apply-helpers&quot;: &quot;^1.0.2&quot;,</code> — Свойство call-bind-apply-helpers
+- **83** <code>&quot;get-intrinsic&quot;: &quot;^1.3.0&quot;</code> — Свойство get-intrinsic
+- **84** <code>},</code> — Закрываем объект или массив.
+- **85** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **86** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **87** <code>},</code> — Закрываем объект или массив.
+- **88** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **89** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **90** <code>}</code> — Закрываем объект или массив.
+- **91** <code>},</code> — Закрываем объект или массив.
+- **92** <code>&quot;node_modules/content-disposition&quot;: {</code> — Запись установленного пакета по его пути
+- **93** <code>&quot;version&quot;: &quot;2.0.1&quot;,</code> — Версия проекта
+- **94** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/content-disposition/-/content-disposition-2.0.1.tgz&quot;,</code> — Адрес архива пакета
+- **95** <code>&quot;integrity&quot;: &quot;sha512-e+H0ZXHSWYrENhQzw1LPuP4oF5MzVKmDU6d3hxlvaPEYLLg62MxtQNPRx4SYSuYJSBUgnQIG4HIN2tEtNv7Dog==&quot;,</code> — Контрольная сумма архива
+- **96** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **97** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **98** <code>&quot;node&quot;: &quot;&gt;=18&quot;</code> — Минимальная версия Node.js
+- **99** <code>},</code> — Закрываем объект или массив.
+- **100** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **101** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **102** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **103** <code>}</code> — Закрываем объект или массив.
+- **104** <code>},</code> — Закрываем объект или массив.
+- **105** <code>&quot;node_modules/content-type&quot;: {</code> — Запись установленного пакета по его пути
+- **106** <code>&quot;version&quot;: &quot;2.1.0&quot;,</code> — Версия проекта
+- **107** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/content-type/-/content-type-2.1.0.tgz&quot;,</code> — Адрес архива пакета
+- **108** <code>&quot;integrity&quot;: &quot;sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==&quot;,</code> — Контрольная сумма архива
+- **109** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **110** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **111** <code>&quot;node&quot;: &quot;&gt;=18&quot;</code> — Минимальная версия Node.js
+- **112** <code>},</code> — Закрываем объект или массив.
+- **113** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **114** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **115** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **116** <code>}</code> — Закрываем объект или массив.
+- **117** <code>},</code> — Закрываем объект или массив.
+- **118** <code>&quot;node_modules/cookie&quot;: {</code> — Запись установленного пакета по его пути
+- **119** <code>&quot;version&quot;: &quot;0.7.2&quot;,</code> — Версия проекта
+- **120** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/cookie/-/cookie-0.7.2.tgz&quot;,</code> — Адрес архива пакета
+- **121** <code>&quot;integrity&quot;: &quot;sha512-yki5XnKuf750l50uGTllt6kKILY4nQ1eNIQatoXEByZ5dWgnKqbnqmTrBE5B4N7lrMJKQ2ytWMiTO2o0v6Ew/w==&quot;,</code> — Контрольная сумма архива
+- **122** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **123** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **124** <code>&quot;node&quot;: &quot;&gt;= 0.6&quot;</code> — Минимальная версия Node.js
+- **125** <code>}</code> — Закрываем объект или массив.
+- **126** <code>},</code> — Закрываем объект или массив.
+- **127** <code>&quot;node_modules/cookie-signature&quot;: {</code> — Запись установленного пакета по его пути
+- **128** <code>&quot;version&quot;: &quot;1.2.2&quot;,</code> — Версия проекта
+- **129** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/cookie-signature/-/cookie-signature-1.2.2.tgz&quot;,</code> — Адрес архива пакета
+- **130** <code>&quot;integrity&quot;: &quot;sha512-D76uU73ulSXrD1UXF4KE2TMxVVwhsnCgfAyTg9k8P6KGZjlXKrOLe4dJQKI3Bxi5wjesZoFXJWElNWBjPZMbhg==&quot;,</code> — Контрольная сумма архива
+- **131** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **132** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **133** <code>&quot;node&quot;: &quot;&gt;=6.6.0&quot;</code> — Минимальная версия Node.js
+- **134** <code>}</code> — Закрываем объект или массив.
+- **135** <code>},</code> — Закрываем объект или массив.
+- **136** <code>&quot;node_modules/debug&quot;: {</code> — Запись установленного пакета по его пути
+- **137** <code>&quot;version&quot;: &quot;4.4.3&quot;,</code> — Версия проекта
+- **138** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/debug/-/debug-4.4.3.tgz&quot;,</code> — Адрес архива пакета
+- **139** <code>&quot;integrity&quot;: &quot;sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==&quot;,</code> — Контрольная сумма архива
+- **140** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **141** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **142** <code>&quot;ms&quot;: &quot;^2.1.3&quot;</code> — Свойство ms
+- **143** <code>},</code> — Закрываем объект или массив.
+- **144** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **145** <code>&quot;node&quot;: &quot;&gt;=6.0&quot;</code> — Минимальная версия Node.js
+- **146** <code>},</code> — Закрываем объект или массив.
+- **147** <code>&quot;peerDependenciesMeta&quot;: {</code> — Дополнительные сведения о совместимых пакетах
+- **148** <code>&quot;supports-color&quot;: {</code> — Свойство supports-color
+- **149** <code>&quot;optional&quot;: true</code> — Признак необязательной зависимости
+- **150** <code>}</code> — Закрываем объект или массив.
+- **151** <code>}</code> — Закрываем объект или массив.
+- **152** <code>},</code> — Закрываем объект или массив.
+- **153** <code>&quot;node_modules/depd&quot;: {</code> — Запись установленного пакета по его пути
+- **154** <code>&quot;version&quot;: &quot;2.0.0&quot;,</code> — Версия проекта
+- **155** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/depd/-/depd-2.0.0.tgz&quot;,</code> — Адрес архива пакета
+- **156** <code>&quot;integrity&quot;: &quot;sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==&quot;,</code> — Контрольная сумма архива
+- **157** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **158** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **159** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **160** <code>}</code> — Закрываем объект или массив.
+- **161** <code>},</code> — Закрываем объект или массив.
+- **162** <code>&quot;node_modules/dunder-proto&quot;: {</code> — Запись установленного пакета по его пути
+- **163** <code>&quot;version&quot;: &quot;1.0.1&quot;,</code> — Версия проекта
+- **164** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/dunder-proto/-/dunder-proto-1.0.1.tgz&quot;,</code> — Адрес архива пакета
+- **165** <code>&quot;integrity&quot;: &quot;sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==&quot;,</code> — Контрольная сумма архива
+- **166** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **167** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **168** <code>&quot;call-bind-apply-helpers&quot;: &quot;^1.0.1&quot;,</code> — Свойство call-bind-apply-helpers
+- **169** <code>&quot;es-errors&quot;: &quot;^1.3.0&quot;,</code> — Свойство es-errors
+- **170** <code>&quot;gopd&quot;: &quot;^1.2.0&quot;</code> — Свойство gopd
+- **171** <code>},</code> — Закрываем объект или массив.
+- **172** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **173** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **174** <code>}</code> — Закрываем объект или массив.
+- **175** <code>},</code> — Закрываем объект или массив.
+- **176** <code>&quot;node_modules/ee-first&quot;: {</code> — Запись установленного пакета по его пути
+- **177** <code>&quot;version&quot;: &quot;1.1.1&quot;,</code> — Версия проекта
+- **178** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/ee-first/-/ee-first-1.1.1.tgz&quot;,</code> — Адрес архива пакета
+- **179** <code>&quot;integrity&quot;: &quot;sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==&quot;,</code> — Контрольная сумма архива
+- **180** <code>&quot;license&quot;: &quot;MIT&quot;</code> — Лицензия пакета
+- **181** <code>},</code> — Закрываем объект или массив.
+- **182** <code>&quot;node_modules/encodeurl&quot;: {</code> — Запись установленного пакета по его пути
+- **183** <code>&quot;version&quot;: &quot;2.0.3&quot;,</code> — Версия проекта
+- **184** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/encodeurl/-/encodeurl-2.0.3.tgz&quot;,</code> — Адрес архива пакета
+- **185** <code>&quot;integrity&quot;: &quot;sha512-mIteYONiEfc4xWf2F1WXovh1c8npzS00vNeiUPdwFF+QlVJni+gNvpQltLMQhob8rew/bWWc/bGTuUr0EUGt0w==&quot;,</code> — Контрольная сумма архива
+- **186** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **187** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **188** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **189** <code>},</code> — Закрываем объект или массив.
+- **190** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **191** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **192** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **193** <code>}</code> — Закрываем объект или массив.
+- **194** <code>},</code> — Закрываем объект или массив.
+- **195** <code>&quot;node_modules/es-define-property&quot;: {</code> — Запись установленного пакета по его пути
+- **196** <code>&quot;version&quot;: &quot;1.0.1&quot;,</code> — Версия проекта
+- **197** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/es-define-property/-/es-define-property-1.0.1.tgz&quot;,</code> — Адрес архива пакета
+- **198** <code>&quot;integrity&quot;: &quot;sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==&quot;,</code> — Контрольная сумма архива
+- **199** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **200** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **201** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **202** <code>}</code> — Закрываем объект или массив.
+- **203** <code>},</code> — Закрываем объект или массив.
+- **204** <code>&quot;node_modules/es-errors&quot;: {</code> — Запись установленного пакета по его пути
+- **205** <code>&quot;version&quot;: &quot;1.3.0&quot;,</code> — Версия проекта
+- **206** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/es-errors/-/es-errors-1.3.0.tgz&quot;,</code> — Адрес архива пакета
+- **207** <code>&quot;integrity&quot;: &quot;sha512-Zf5H2Kxt2xjTvbJvP2ZWLEICxA6j+hAmMzIlypy4xcBg1vKVnx89Wy0GbS+kf5cwCVFFzdCFh2XSCFNULS6csw==&quot;,</code> — Контрольная сумма архива
+- **208** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **209** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **210** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **211** <code>}</code> — Закрываем объект или массив.
+- **212** <code>},</code> — Закрываем объект или массив.
+- **213** <code>&quot;node_modules/es-object-atoms&quot;: {</code> — Запись установленного пакета по его пути
+- **214** <code>&quot;version&quot;: &quot;1.1.2&quot;,</code> — Версия проекта
+- **215** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/es-object-atoms/-/es-object-atoms-1.1.2.tgz&quot;,</code> — Адрес архива пакета
+- **216** <code>&quot;integrity&quot;: &quot;sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==&quot;,</code> — Контрольная сумма архива
+- **217** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **218** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **219** <code>&quot;es-errors&quot;: &quot;^1.3.0&quot;</code> — Свойство es-errors
+- **220** <code>},</code> — Закрываем объект или массив.
+- **221** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **222** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **223** <code>}</code> — Закрываем объект или массив.
+- **224** <code>},</code> — Закрываем объект или массив.
+- **225** <code>&quot;node_modules/escape-html&quot;: {</code> — Запись установленного пакета по его пути
+- **226** <code>&quot;version&quot;: &quot;1.0.3&quot;,</code> — Версия проекта
+- **227** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/escape-html/-/escape-html-1.0.3.tgz&quot;,</code> — Адрес архива пакета
+- **228** <code>&quot;integrity&quot;: &quot;sha512-NiSupZ4OeuGwr68lGIeym/ksIZMJodUGOSCZ/FSnTxcrekbvqrgdUxlJOMpijaKZVjAJrWrGs/6Jy8OMuyj9ow==&quot;,</code> — Контрольная сумма архива
+- **229** <code>&quot;license&quot;: &quot;MIT&quot;</code> — Лицензия пакета
+- **230** <code>},</code> — Закрываем объект или массив.
+- **231** <code>&quot;node_modules/etag&quot;: {</code> — Запись установленного пакета по его пути
+- **232** <code>&quot;version&quot;: &quot;1.8.1&quot;,</code> — Версия проекта
+- **233** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/etag/-/etag-1.8.1.tgz&quot;,</code> — Адрес архива пакета
+- **234** <code>&quot;integrity&quot;: &quot;sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==&quot;,</code> — Контрольная сумма архива
+- **235** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **236** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **237** <code>&quot;node&quot;: &quot;&gt;= 0.6&quot;</code> — Минимальная версия Node.js
+- **238** <code>}</code> — Закрываем объект или массив.
+- **239** <code>},</code> — Закрываем объект или массив.
+- **240** <code>&quot;node_modules/express&quot;: {</code> — Запись установленного пакета по его пути
+- **241** <code>&quot;version&quot;: &quot;5.3.0&quot;,</code> — Версия проекта
+- **242** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/express/-/express-5.3.0.tgz&quot;,</code> — Адрес архива пакета
+- **243** <code>&quot;integrity&quot;: &quot;sha512-qCqy1xSoaugxOD4IVHb1ZWdkvCF2W3aE2okKouWj8VwJ+ztskSiXoBnCSJqfKT+cVPJhuJqe9YLbY425+Zh00g==&quot;,</code> — Контрольная сумма архива
+- **244** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **245** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **246** <code>&quot;accepts&quot;: &quot;^2.0.0&quot;,</code> — Свойство accepts
+- **247** <code>&quot;body-parser&quot;: &quot;^2.3.0&quot;,</code> — Свойство body-parser
+- **248** <code>&quot;content-disposition&quot;: &quot;^2.0.1&quot;,</code> — Свойство content-disposition
+- **249** <code>&quot;content-type&quot;: &quot;^2.0.0&quot;,</code> — Свойство content-type
+- **250** <code>&quot;cookie&quot;: &quot;^0.7.1&quot;,</code> — Свойство cookie
+- **251** <code>&quot;cookie-signature&quot;: &quot;^1.2.1&quot;,</code> — Свойство cookie-signature
+- **252** <code>&quot;debug&quot;: &quot;^4.4.0&quot;,</code> — Свойство debug
+- **253** <code>&quot;depd&quot;: &quot;^2.0.0&quot;,</code> — Свойство depd
+- **254** <code>&quot;encodeurl&quot;: &quot;^2.0.0&quot;,</code> — Свойство encodeurl
+- **255** <code>&quot;escape-html&quot;: &quot;^1.0.3&quot;,</code> — Свойство escape-html
+- **256** <code>&quot;etag&quot;: &quot;^1.8.1&quot;,</code> — Свойство etag
+- **257** <code>&quot;finalhandler&quot;: &quot;^2.1.0&quot;,</code> — Свойство finalhandler
+- **258** <code>&quot;fresh&quot;: &quot;^2.0.0&quot;,</code> — Свойство fresh
+- **259** <code>&quot;http-errors&quot;: &quot;^2.0.0&quot;,</code> — Свойство http-errors
+- **260** <code>&quot;merge-descriptors&quot;: &quot;^2.0.0&quot;,</code> — Свойство merge-descriptors
+- **261** <code>&quot;mime-types&quot;: &quot;^3.0.0&quot;,</code> — Свойство mime-types
+- **262** <code>&quot;on-finished&quot;: &quot;^2.4.1&quot;,</code> — Свойство on-finished
+- **263** <code>&quot;once&quot;: &quot;^1.4.0&quot;,</code> — Свойство once
+- **264** <code>&quot;parseurl&quot;: &quot;^1.3.3&quot;,</code> — Свойство parseurl
+- **265** <code>&quot;proxy-addr&quot;: &quot;^2.0.8&quot;,</code> — Свойство proxy-addr
+- **266** <code>&quot;qs&quot;: &quot;^6.16.0&quot;,</code> — Свойство qs
+- **267** <code>&quot;range-parser&quot;: &quot;^1.2.1&quot;,</code> — Свойство range-parser
+- **268** <code>&quot;router&quot;: &quot;^2.2.0&quot;,</code> — Свойство router
+- **269** <code>&quot;send&quot;: &quot;^1.1.0&quot;,</code> — Свойство send
+- **270** <code>&quot;serve-static&quot;: &quot;^2.2.0&quot;,</code> — Свойство serve-static
+- **271** <code>&quot;statuses&quot;: &quot;^2.0.1&quot;,</code> — Свойство statuses
+- **272** <code>&quot;type-is&quot;: &quot;^2.1.0&quot;,</code> — Свойство type-is
+- **273** <code>&quot;vary&quot;: &quot;^1.1.2&quot;</code> — Свойство vary
+- **274** <code>},</code> — Закрываем объект или массив.
+- **275** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **276** <code>&quot;node&quot;: &quot;&gt;= 18&quot;</code> — Минимальная версия Node.js
+- **277** <code>},</code> — Закрываем объект или массив.
+- **278** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **279** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **280** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **281** <code>}</code> — Закрываем объект или массив.
+- **282** <code>},</code> — Закрываем объект или массив.
+- **283** <code>&quot;node_modules/finalhandler&quot;: {</code> — Запись установленного пакета по его пути
+- **284** <code>&quot;version&quot;: &quot;2.1.1&quot;,</code> — Версия проекта
+- **285** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/finalhandler/-/finalhandler-2.1.1.tgz&quot;,</code> — Адрес архива пакета
+- **286** <code>&quot;integrity&quot;: &quot;sha512-S8KoZgRZN+a5rNwqTxlZZePjT/4cnm0ROV70LedRHZ0p8u9fRID0hJUZQpkKLzro8LfmC8sx23bY6tVNxv8pQA==&quot;,</code> — Контрольная сумма архива
+- **287** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **288** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **289** <code>&quot;debug&quot;: &quot;^4.4.0&quot;,</code> — Свойство debug
+- **290** <code>&quot;encodeurl&quot;: &quot;^2.0.0&quot;,</code> — Свойство encodeurl
+- **291** <code>&quot;escape-html&quot;: &quot;^1.0.3&quot;,</code> — Свойство escape-html
+- **292** <code>&quot;on-finished&quot;: &quot;^2.4.1&quot;,</code> — Свойство on-finished
+- **293** <code>&quot;parseurl&quot;: &quot;^1.3.3&quot;,</code> — Свойство parseurl
+- **294** <code>&quot;statuses&quot;: &quot;^2.0.1&quot;</code> — Свойство statuses
+- **295** <code>},</code> — Закрываем объект или массив.
+- **296** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **297** <code>&quot;node&quot;: &quot;&gt;= 18.0.0&quot;</code> — Минимальная версия Node.js
+- **298** <code>},</code> — Закрываем объект или массив.
+- **299** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **300** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **301** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **302** <code>}</code> — Закрываем объект или массив.
+- **303** <code>},</code> — Закрываем объект или массив.
+- **304** <code>&quot;node_modules/forwarded&quot;: {</code> — Запись установленного пакета по его пути
+- **305** <code>&quot;version&quot;: &quot;0.2.0&quot;,</code> — Версия проекта
+- **306** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/forwarded/-/forwarded-0.2.0.tgz&quot;,</code> — Адрес архива пакета
+- **307** <code>&quot;integrity&quot;: &quot;sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==&quot;,</code> — Контрольная сумма архива
+- **308** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **309** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **310** <code>&quot;node&quot;: &quot;&gt;= 0.6&quot;</code> — Минимальная версия Node.js
+- **311** <code>}</code> — Закрываем объект или массив.
+- **312** <code>},</code> — Закрываем объект или массив.
+- **313** <code>&quot;node_modules/fresh&quot;: {</code> — Запись установленного пакета по его пути
+- **314** <code>&quot;version&quot;: &quot;2.0.0&quot;,</code> — Версия проекта
+- **315** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/fresh/-/fresh-2.0.0.tgz&quot;,</code> — Адрес архива пакета
+- **316** <code>&quot;integrity&quot;: &quot;sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A==&quot;,</code> — Контрольная сумма архива
+- **317** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **318** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **319** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **320** <code>}</code> — Закрываем объект или массив.
+- **321** <code>},</code> — Закрываем объект или массив.
+- **322** <code>&quot;node_modules/function-bind&quot;: {</code> — Запись установленного пакета по его пути
+- **323** <code>&quot;version&quot;: &quot;1.1.2&quot;,</code> — Версия проекта
+- **324** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/function-bind/-/function-bind-1.1.2.tgz&quot;,</code> — Адрес архива пакета
+- **325** <code>&quot;integrity&quot;: &quot;sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==&quot;,</code> — Контрольная сумма архива
+- **326** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **327** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **328** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **329** <code>}</code> — Закрываем объект или массив.
+- **330** <code>},</code> — Закрываем объект или массив.
+- **331** <code>&quot;node_modules/get-intrinsic&quot;: {</code> — Запись установленного пакета по его пути
+- **332** <code>&quot;version&quot;: &quot;1.3.0&quot;,</code> — Версия проекта
+- **333** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/get-intrinsic/-/get-intrinsic-1.3.0.tgz&quot;,</code> — Адрес архива пакета
+- **334** <code>&quot;integrity&quot;: &quot;sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==&quot;,</code> — Контрольная сумма архива
+- **335** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **336** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **337** <code>&quot;call-bind-apply-helpers&quot;: &quot;^1.0.2&quot;,</code> — Свойство call-bind-apply-helpers
+- **338** <code>&quot;es-define-property&quot;: &quot;^1.0.1&quot;,</code> — Свойство es-define-property
+- **339** <code>&quot;es-errors&quot;: &quot;^1.3.0&quot;,</code> — Свойство es-errors
+- **340** <code>&quot;es-object-atoms&quot;: &quot;^1.1.1&quot;,</code> — Свойство es-object-atoms
+- **341** <code>&quot;function-bind&quot;: &quot;^1.1.2&quot;,</code> — Свойство function-bind
+- **342** <code>&quot;get-proto&quot;: &quot;^1.0.1&quot;,</code> — Свойство get-proto
+- **343** <code>&quot;gopd&quot;: &quot;^1.2.0&quot;,</code> — Свойство gopd
+- **344** <code>&quot;has-symbols&quot;: &quot;^1.1.0&quot;,</code> — Свойство has-symbols
+- **345** <code>&quot;hasown&quot;: &quot;^2.0.2&quot;,</code> — Свойство hasown
+- **346** <code>&quot;math-intrinsics&quot;: &quot;^1.1.0&quot;</code> — Свойство math-intrinsics
+- **347** <code>},</code> — Закрываем объект или массив.
+- **348** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **349** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **350** <code>},</code> — Закрываем объект или массив.
+- **351** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **352** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **353** <code>}</code> — Закрываем объект или массив.
+- **354** <code>},</code> — Закрываем объект или массив.
+- **355** <code>&quot;node_modules/get-proto&quot;: {</code> — Запись установленного пакета по его пути
+- **356** <code>&quot;version&quot;: &quot;1.0.1&quot;,</code> — Версия проекта
+- **357** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/get-proto/-/get-proto-1.0.1.tgz&quot;,</code> — Адрес архива пакета
+- **358** <code>&quot;integrity&quot;: &quot;sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==&quot;,</code> — Контрольная сумма архива
+- **359** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **360** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **361** <code>&quot;dunder-proto&quot;: &quot;^1.0.1&quot;,</code> — Свойство dunder-proto
+- **362** <code>&quot;es-object-atoms&quot;: &quot;^1.0.0&quot;</code> — Свойство es-object-atoms
+- **363** <code>},</code> — Закрываем объект или массив.
+- **364** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **365** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **366** <code>}</code> — Закрываем объект или массив.
+- **367** <code>},</code> — Закрываем объект или массив.
+- **368** <code>&quot;node_modules/gopd&quot;: {</code> — Запись установленного пакета по его пути
+- **369** <code>&quot;version&quot;: &quot;1.2.0&quot;,</code> — Версия проекта
+- **370** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/gopd/-/gopd-1.2.0.tgz&quot;,</code> — Адрес архива пакета
+- **371** <code>&quot;integrity&quot;: &quot;sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==&quot;,</code> — Контрольная сумма архива
+- **372** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **373** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **374** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **375** <code>},</code> — Закрываем объект или массив.
+- **376** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **377** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **378** <code>}</code> — Закрываем объект или массив.
+- **379** <code>},</code> — Закрываем объект или массив.
+- **380** <code>&quot;node_modules/has-symbols&quot;: {</code> — Запись установленного пакета по его пути
+- **381** <code>&quot;version&quot;: &quot;1.1.0&quot;,</code> — Версия проекта
+- **382** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/has-symbols/-/has-symbols-1.1.0.tgz&quot;,</code> — Адрес архива пакета
+- **383** <code>&quot;integrity&quot;: &quot;sha512-1cDNdwJ2Jaohmb3sg4OmKaMBwuC48sYni5HUw2DvsC8LjGTLK9h+eb1X6RyuOHe4hT0ULCW68iomhjUoKUqlPQ==&quot;,</code> — Контрольная сумма архива
+- **384** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **385** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **386** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **387** <code>},</code> — Закрываем объект или массив.
+- **388** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **389** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **390** <code>}</code> — Закрываем объект или массив.
+- **391** <code>},</code> — Закрываем объект или массив.
+- **392** <code>&quot;node_modules/hasown&quot;: {</code> — Запись установленного пакета по его пути
+- **393** <code>&quot;version&quot;: &quot;2.0.4&quot;,</code> — Версия проекта
+- **394** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/hasown/-/hasown-2.0.4.tgz&quot;,</code> — Адрес архива пакета
+- **395** <code>&quot;integrity&quot;: &quot;sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==&quot;,</code> — Контрольная сумма архива
+- **396** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **397** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **398** <code>&quot;function-bind&quot;: &quot;^1.1.2&quot;</code> — Свойство function-bind
+- **399** <code>},</code> — Закрываем объект или массив.
+- **400** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **401** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **402** <code>}</code> — Закрываем объект или массив.
+- **403** <code>},</code> — Закрываем объект или массив.
+- **404** <code>&quot;node_modules/http-errors&quot;: {</code> — Запись установленного пакета по его пути
+- **405** <code>&quot;version&quot;: &quot;2.0.1&quot;,</code> — Версия проекта
+- **406** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/http-errors/-/http-errors-2.0.1.tgz&quot;,</code> — Адрес архива пакета
+- **407** <code>&quot;integrity&quot;: &quot;sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==&quot;,</code> — Контрольная сумма архива
+- **408** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **409** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **410** <code>&quot;depd&quot;: &quot;~2.0.0&quot;,</code> — Свойство depd
+- **411** <code>&quot;inherits&quot;: &quot;~2.0.4&quot;,</code> — Свойство inherits
+- **412** <code>&quot;setprototypeof&quot;: &quot;~1.2.0&quot;,</code> — Свойство setprototypeof
+- **413** <code>&quot;statuses&quot;: &quot;~2.0.2&quot;,</code> — Свойство statuses
+- **414** <code>&quot;toidentifier&quot;: &quot;~1.0.1&quot;</code> — Свойство toidentifier
+- **415** <code>},</code> — Закрываем объект или массив.
+- **416** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **417** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **418** <code>},</code> — Закрываем объект или массив.
+- **419** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **420** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **421** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **422** <code>}</code> — Закрываем объект или массив.
+- **423** <code>},</code> — Закрываем объект или массив.
+- **424** <code>&quot;node_modules/iconv-lite&quot;: {</code> — Запись установленного пакета по его пути
+- **425** <code>&quot;version&quot;: &quot;0.7.3&quot;,</code> — Версия проекта
+- **426** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.7.3.tgz&quot;,</code> — Адрес архива пакета
+- **427** <code>&quot;integrity&quot;: &quot;sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==&quot;,</code> — Контрольная сумма архива
+- **428** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **429** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **430** <code>&quot;safer-buffer&quot;: &quot;&gt;= 2.1.2 &lt; 3.0.0&quot;</code> — Свойство safer-buffer
+- **431** <code>},</code> — Закрываем объект или массив.
+- **432** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **433** <code>&quot;node&quot;: &quot;&gt;=0.10.0&quot;</code> — Минимальная версия Node.js
+- **434** <code>},</code> — Закрываем объект или массив.
+- **435** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **436** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **437** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **438** <code>}</code> — Закрываем объект или массив.
+- **439** <code>},</code> — Закрываем объект или массив.
+- **440** <code>&quot;node_modules/inherits&quot;: {</code> — Запись установленного пакета по его пути
+- **441** <code>&quot;version&quot;: &quot;2.0.4&quot;,</code> — Версия проекта
+- **442** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz&quot;,</code> — Адрес архива пакета
+- **443** <code>&quot;integrity&quot;: &quot;sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==&quot;,</code> — Контрольная сумма архива
+- **444** <code>&quot;license&quot;: &quot;ISC&quot;</code> — Лицензия пакета
+- **445** <code>},</code> — Закрываем объект или массив.
+- **446** <code>&quot;node_modules/ipaddr.js&quot;: {</code> — Запись установленного пакета по его пути
+- **447** <code>&quot;version&quot;: &quot;1.9.1&quot;,</code> — Версия проекта
+- **448** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/ipaddr.js/-/ipaddr.js-1.9.1.tgz&quot;,</code> — Адрес архива пакета
+- **449** <code>&quot;integrity&quot;: &quot;sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==&quot;,</code> — Контрольная сумма архива
+- **450** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **451** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **452** <code>&quot;node&quot;: &quot;&gt;= 0.10&quot;</code> — Минимальная версия Node.js
+- **453** <code>}</code> — Закрываем объект или массив.
+- **454** <code>},</code> — Закрываем объект или массив.
+- **455** <code>&quot;node_modules/is-promise&quot;: {</code> — Запись установленного пакета по его пути
+- **456** <code>&quot;version&quot;: &quot;4.0.0&quot;,</code> — Версия проекта
+- **457** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/is-promise/-/is-promise-4.0.0.tgz&quot;,</code> — Адрес архива пакета
+- **458** <code>&quot;integrity&quot;: &quot;sha512-hvpoI6korhJMnej285dSg6nu1+e6uxs7zG3BYAm5byqDsgJNWwxzM6z6iZiAgQR4TJ30JmBTOwqZUw3WlyH3AQ==&quot;,</code> — Контрольная сумма архива
+- **459** <code>&quot;license&quot;: &quot;MIT&quot;</code> — Лицензия пакета
+- **460** <code>},</code> — Закрываем объект или массив.
+- **461** <code>&quot;node_modules/math-intrinsics&quot;: {</code> — Запись установленного пакета по его пути
+- **462** <code>&quot;version&quot;: &quot;1.1.0&quot;,</code> — Версия проекта
+- **463** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/math-intrinsics/-/math-intrinsics-1.1.0.tgz&quot;,</code> — Адрес архива пакета
+- **464** <code>&quot;integrity&quot;: &quot;sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==&quot;,</code> — Контрольная сумма архива
+- **465** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **466** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **467** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **468** <code>}</code> — Закрываем объект или массив.
+- **469** <code>},</code> — Закрываем объект или массив.
+- **470** <code>&quot;node_modules/media-typer&quot;: {</code> — Запись установленного пакета по его пути
+- **471** <code>&quot;version&quot;: &quot;1.1.1&quot;,</code> — Версия проекта
+- **472** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/media-typer/-/media-typer-1.1.1.tgz&quot;,</code> — Адрес архива пакета
+- **473** <code>&quot;integrity&quot;: &quot;sha512-yz3xRaG20c6/BOzvYoDaGtPmGscs7YivItZEEqe6GbwNfHuxu9YNmvnEkMzKldAGY4/80pRcQRZSEnhquk9XuQ==&quot;,</code> — Контрольная сумма архива
+- **474** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **475** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **476** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **477** <code>},</code> — Закрываем объект или массив.
+- **478** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **479** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **480** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **481** <code>}</code> — Закрываем объект или массив.
+- **482** <code>},</code> — Закрываем объект или массив.
+- **483** <code>&quot;node_modules/merge-descriptors&quot;: {</code> — Запись установленного пакета по его пути
+- **484** <code>&quot;version&quot;: &quot;2.0.0&quot;,</code> — Версия проекта
+- **485** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/merge-descriptors/-/merge-descriptors-2.0.0.tgz&quot;,</code> — Адрес архива пакета
+- **486** <code>&quot;integrity&quot;: &quot;sha512-Snk314V5ayFLhp3fkUREub6WtjBfPdCPY1Ln8/8munuLuiYhsABgBVWsozAG+MWMbVEvcdcpbi9R7ww22l9Q3g==&quot;,</code> — Контрольная сумма архива
+- **487** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **488** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **489** <code>&quot;node&quot;: &quot;&gt;=18&quot;</code> — Минимальная версия Node.js
+- **490** <code>},</code> — Закрываем объект или массив.
+- **491** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **492** <code>&quot;url&quot;: &quot;https://github.com/sponsors/sindresorhus&quot;</code> — Адрес запроса
+- **493** <code>}</code> — Закрываем объект или массив.
+- **494** <code>},</code> — Закрываем объект или массив.
+- **495** <code>&quot;node_modules/mime-db&quot;: {</code> — Запись установленного пакета по его пути
+- **496** <code>&quot;version&quot;: &quot;1.54.0&quot;,</code> — Версия проекта
+- **497** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/mime-db/-/mime-db-1.54.0.tgz&quot;,</code> — Адрес архива пакета
+- **498** <code>&quot;integrity&quot;: &quot;sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==&quot;,</code> — Контрольная сумма архива
+- **499** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **500** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **501** <code>&quot;node&quot;: &quot;&gt;= 0.6&quot;</code> — Минимальная версия Node.js
+- **502** <code>}</code> — Закрываем объект или массив.
+- **503** <code>},</code> — Закрываем объект или массив.
+- **504** <code>&quot;node_modules/mime-types&quot;: {</code> — Запись установленного пакета по его пути
+- **505** <code>&quot;version&quot;: &quot;3.0.2&quot;,</code> — Версия проекта
+- **506** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/mime-types/-/mime-types-3.0.2.tgz&quot;,</code> — Адрес архива пакета
+- **507** <code>&quot;integrity&quot;: &quot;sha512-Lbgzdk0h4juoQ9fCKXW4by0UJqj+nOOrI9MJ1sSj4nI8aI2eo1qmvQEie4VD1glsS250n15LsWsYtCugiStS5A==&quot;,</code> — Контрольная сумма архива
+- **508** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **509** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **510** <code>&quot;mime-db&quot;: &quot;^1.54.0&quot;</code> — Свойство mime-db
+- **511** <code>},</code> — Закрываем объект или массив.
+- **512** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **513** <code>&quot;node&quot;: &quot;&gt;=18&quot;</code> — Минимальная версия Node.js
+- **514** <code>},</code> — Закрываем объект или массив.
+- **515** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **516** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **517** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **518** <code>}</code> — Закрываем объект или массив.
+- **519** <code>},</code> — Закрываем объект или массив.
+- **520** <code>&quot;node_modules/ms&quot;: {</code> — Запись установленного пакета по его пути
+- **521** <code>&quot;version&quot;: &quot;2.1.3&quot;,</code> — Версия проекта
+- **522** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/ms/-/ms-2.1.3.tgz&quot;,</code> — Адрес архива пакета
+- **523** <code>&quot;integrity&quot;: &quot;sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==&quot;,</code> — Контрольная сумма архива
+- **524** <code>&quot;license&quot;: &quot;MIT&quot;</code> — Лицензия пакета
+- **525** <code>},</code> — Закрываем объект или массив.
+- **526** <code>&quot;node_modules/negotiator&quot;: {</code> — Запись установленного пакета по его пути
+- **527** <code>&quot;version&quot;: &quot;1.1.0&quot;,</code> — Версия проекта
+- **528** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/negotiator/-/negotiator-1.1.0.tgz&quot;,</code> — Адрес архива пакета
+- **529** <code>&quot;integrity&quot;: &quot;sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg==&quot;,</code> — Контрольная сумма архива
+- **530** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **531** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **532** <code>&quot;content-type&quot;: &quot;^2.1.0&quot;</code> — Свойство content-type
+- **533** <code>},</code> — Закрываем объект или массив.
+- **534** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **535** <code>&quot;node&quot;: &quot;&gt;=18&quot;</code> — Минимальная версия Node.js
+- **536** <code>},</code> — Закрываем объект или массив.
+- **537** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **538** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **539** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **540** <code>}</code> — Закрываем объект или массив.
+- **541** <code>},</code> — Закрываем объект или массив.
+- **542** <code>&quot;node_modules/object-inspect&quot;: {</code> — Запись установленного пакета по его пути
+- **543** <code>&quot;version&quot;: &quot;1.14.0&quot;,</code> — Версия проекта
+- **544** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/object-inspect/-/object-inspect-1.14.0.tgz&quot;,</code> — Адрес архива пакета
+- **545** <code>&quot;integrity&quot;: &quot;sha512-IVgHNlp/jwQX271+Xzoq9LZNTWXxZK+cEOrGBOBxXNbn7fapnZ+Ts6TVMgNOuAezwG2wdtnMX97tTPK6VEnuOQ==&quot;,</code> — Контрольная сумма архива
+- **546** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **547** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **548** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **549** <code>},</code> — Закрываем объект или массив.
+- **550** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **551** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **552** <code>}</code> — Закрываем объект или массив.
+- **553** <code>},</code> — Закрываем объект или массив.
+- **554** <code>&quot;node_modules/on-finished&quot;: {</code> — Запись установленного пакета по его пути
+- **555** <code>&quot;version&quot;: &quot;2.4.2&quot;,</code> — Версия проекта
+- **556** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/on-finished/-/on-finished-2.4.2.tgz&quot;,</code> — Адрес архива пакета
+- **557** <code>&quot;integrity&quot;: &quot;sha512-ATWUv387i+nLD49EiDoOft5scf32Vsdz3ktrQJG9bi7jRFmaXTssvyvj1EmeKVVgvesbqUtvQQvaS2TpTukAZQ==&quot;,</code> — Контрольная сумма архива
+- **558** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **559** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **560** <code>&quot;ee-first&quot;: &quot;1.1.1&quot;</code> — Свойство ee-first
+- **561** <code>},</code> — Закрываем объект или массив.
+- **562** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **563** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **564** <code>},</code> — Закрываем объект или массив.
+- **565** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **566** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **567** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **568** <code>}</code> — Закрываем объект или массив.
+- **569** <code>},</code> — Закрываем объект или массив.
+- **570** <code>&quot;node_modules/once&quot;: {</code> — Запись установленного пакета по его пути
+- **571** <code>&quot;version&quot;: &quot;1.4.0&quot;,</code> — Версия проекта
+- **572** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/once/-/once-1.4.0.tgz&quot;,</code> — Адрес архива пакета
+- **573** <code>&quot;integrity&quot;: &quot;sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==&quot;,</code> — Контрольная сумма архива
+- **574** <code>&quot;license&quot;: &quot;ISC&quot;,</code> — Лицензия пакета
+- **575** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **576** <code>&quot;wrappy&quot;: &quot;1&quot;</code> — Свойство wrappy
+- **577** <code>}</code> — Закрываем объект или массив.
+- **578** <code>},</code> — Закрываем объект или массив.
+- **579** <code>&quot;node_modules/parseurl&quot;: {</code> — Запись установленного пакета по его пути
+- **580** <code>&quot;version&quot;: &quot;1.3.3&quot;,</code> — Версия проекта
+- **581** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/parseurl/-/parseurl-1.3.3.tgz&quot;,</code> — Адрес архива пакета
+- **582** <code>&quot;integrity&quot;: &quot;sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==&quot;,</code> — Контрольная сумма архива
+- **583** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **584** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **585** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **586** <code>}</code> — Закрываем объект или массив.
+- **587** <code>},</code> — Закрываем объект или массив.
+- **588** <code>&quot;node_modules/path-to-regexp&quot;: {</code> — Запись установленного пакета по его пути
+- **589** <code>&quot;version&quot;: &quot;8.4.2&quot;,</code> — Версия проекта
+- **590** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/path-to-regexp/-/path-to-regexp-8.4.2.tgz&quot;,</code> — Адрес архива пакета
+- **591** <code>&quot;integrity&quot;: &quot;sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==&quot;,</code> — Контрольная сумма архива
+- **592** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **593** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **594** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **595** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **596** <code>}</code> — Закрываем объект или массив.
+- **597** <code>},</code> — Закрываем объект или массив.
+- **598** <code>&quot;node_modules/proxy-addr&quot;: {</code> — Запись установленного пакета по его пути
+- **599** <code>&quot;version&quot;: &quot;2.0.8&quot;,</code> — Версия проекта
+- **600** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/proxy-addr/-/proxy-addr-2.0.8.tgz&quot;,</code> — Адрес архива пакета
+- **601** <code>&quot;integrity&quot;: &quot;sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==&quot;,</code> — Контрольная сумма архива
+- **602** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **603** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **604** <code>&quot;forwarded&quot;: &quot;0.2.0&quot;,</code> — Свойство forwarded
+- **605** <code>&quot;ipaddr.js&quot;: &quot;1.9.1&quot;</code> — Свойство ipaddr.js
+- **606** <code>},</code> — Закрываем объект или массив.
+- **607** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **608** <code>&quot;node&quot;: &quot;&gt;= 0.10&quot;</code> — Минимальная версия Node.js
+- **609** <code>},</code> — Закрываем объект или массив.
+- **610** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **611** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **612** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **613** <code>}</code> — Закрываем объект или массив.
+- **614** <code>},</code> — Закрываем объект или массив.
+- **615** <code>&quot;node_modules/qs&quot;: {</code> — Запись установленного пакета по его пути
+- **616** <code>&quot;version&quot;: &quot;6.17.2&quot;,</code> — Версия проекта
+- **617** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/qs/-/qs-6.17.2.tgz&quot;,</code> — Адрес архива пакета
+- **618** <code>&quot;integrity&quot;: &quot;sha512-bvpC1/FAyCs9N4zOou5SfKHfyzEnDadNuspMmBKFU7enxU6Mx2DMtDhXavBs2G3SC1SpyDhJkOk5InIIMMEksw==&quot;,</code> — Контрольная сумма архива
+- **619** <code>&quot;license&quot;: &quot;BSD-3-Clause&quot;,</code> — Лицензия пакета
+- **620** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **621** <code>&quot;es-define-property&quot;: &quot;^1.0.1&quot;,</code> — Свойство es-define-property
+- **622** <code>&quot;side-channel&quot;: &quot;^1.1.1&quot;</code> — Свойство side-channel
+- **623** <code>},</code> — Закрываем объект или массив.
+- **624** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **625** <code>&quot;node&quot;: &quot;&gt;=0.6&quot;</code> — Минимальная версия Node.js
+- **626** <code>},</code> — Закрываем объект или массив.
+- **627** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **628** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **629** <code>}</code> — Закрываем объект или массив.
+- **630** <code>},</code> — Закрываем объект или массив.
+- **631** <code>&quot;node_modules/range-parser&quot;: {</code> — Запись установленного пакета по его пути
+- **632** <code>&quot;version&quot;: &quot;1.3.0&quot;,</code> — Версия проекта
+- **633** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/range-parser/-/range-parser-1.3.0.tgz&quot;,</code> — Адрес архива пакета
+- **634** <code>&quot;integrity&quot;: &quot;sha512-hek2mFQpPuI4E1BBKrSto+BU3e3x4xuarsbiwr3+lf7p44juvFMV0XFWQAP3xUyqXA4RrXLIoaSUGbSt056ZMw==&quot;,</code> — Контрольная сумма архива
+- **635** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **636** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **637** <code>&quot;node&quot;: &quot;&gt;= 0.6&quot;</code> — Минимальная версия Node.js
+- **638** <code>},</code> — Закрываем объект или массив.
+- **639** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **640** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **641** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **642** <code>}</code> — Закрываем объект или массив.
+- **643** <code>},</code> — Закрываем объект или массив.
+- **644** <code>&quot;node_modules/raw-body&quot;: {</code> — Запись установленного пакета по его пути
+- **645** <code>&quot;version&quot;: &quot;3.0.2&quot;,</code> — Версия проекта
+- **646** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/raw-body/-/raw-body-3.0.2.tgz&quot;,</code> — Адрес архива пакета
+- **647** <code>&quot;integrity&quot;: &quot;sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==&quot;,</code> — Контрольная сумма архива
+- **648** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **649** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **650** <code>&quot;bytes&quot;: &quot;~3.1.2&quot;,</code> — Свойство bytes
+- **651** <code>&quot;http-errors&quot;: &quot;~2.0.1&quot;,</code> — Свойство http-errors
+- **652** <code>&quot;iconv-lite&quot;: &quot;~0.7.0&quot;,</code> — Свойство iconv-lite
+- **653** <code>&quot;unpipe&quot;: &quot;~1.0.0&quot;</code> — Свойство unpipe
+- **654** <code>},</code> — Закрываем объект или массив.
+- **655** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **656** <code>&quot;node&quot;: &quot;&gt;= 0.10&quot;</code> — Минимальная версия Node.js
+- **657** <code>}</code> — Закрываем объект или массив.
+- **658** <code>},</code> — Закрываем объект или массив.
+- **659** <code>&quot;node_modules/router&quot;: {</code> — Запись установленного пакета по его пути
+- **660** <code>&quot;version&quot;: &quot;2.3.0&quot;,</code> — Версия проекта
+- **661** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/router/-/router-2.3.0.tgz&quot;,</code> — Адрес архива пакета
+- **662** <code>&quot;integrity&quot;: &quot;sha512-bpowRfGjEPe8t9R6fJIzhwmyCGAXwKvxBUsgJm+bJukwdcWmUXbMo7p22w7aYmQBPQTUMNqMV39YX0kMou3z8w==&quot;,</code> — Контрольная сумма архива
+- **663** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **664** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **665** <code>&quot;debug&quot;: &quot;^4.4.0&quot;,</code> — Свойство debug
+- **666** <code>&quot;depd&quot;: &quot;^2.0.0&quot;,</code> — Свойство depd
+- **667** <code>&quot;is-promise&quot;: &quot;^4.0.0&quot;,</code> — Свойство is-promise
+- **668** <code>&quot;parseurl&quot;: &quot;^1.3.3&quot;,</code> — Свойство parseurl
+- **669** <code>&quot;path-to-regexp&quot;: &quot;^8.0.0&quot;</code> — Свойство path-to-regexp
+- **670** <code>},</code> — Закрываем объект или массив.
+- **671** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **672** <code>&quot;node&quot;: &quot;&gt;= 18&quot;</code> — Минимальная версия Node.js
+- **673** <code>},</code> — Закрываем объект или массив.
+- **674** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **675** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **676** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **677** <code>}</code> — Закрываем объект или массив.
+- **678** <code>},</code> — Закрываем объект или массив.
+- **679** <code>&quot;node_modules/safer-buffer&quot;: {</code> — Запись установленного пакета по его пути
+- **680** <code>&quot;version&quot;: &quot;2.1.2&quot;,</code> — Версия проекта
+- **681** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/safer-buffer/-/safer-buffer-2.1.2.tgz&quot;,</code> — Адрес архива пакета
+- **682** <code>&quot;integrity&quot;: &quot;sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==&quot;,</code> — Контрольная сумма архива
+- **683** <code>&quot;license&quot;: &quot;MIT&quot;</code> — Лицензия пакета
+- **684** <code>},</code> — Закрываем объект или массив.
+- **685** <code>&quot;node_modules/send&quot;: {</code> — Запись установленного пакета по его пути
+- **686** <code>&quot;version&quot;: &quot;1.2.1&quot;,</code> — Версия проекта
+- **687** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/send/-/send-1.2.1.tgz&quot;,</code> — Адрес архива пакета
+- **688** <code>&quot;integrity&quot;: &quot;sha512-1gnZf7DFcoIcajTjTwjwuDjzuz4PPcY2StKPlsGAQ1+YH20IRVrBaXSWmdjowTJ6u8Rc01PoYOGHXfP1mYcZNQ==&quot;,</code> — Контрольная сумма архива
+- **689** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **690** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **691** <code>&quot;debug&quot;: &quot;^4.4.3&quot;,</code> — Свойство debug
+- **692** <code>&quot;encodeurl&quot;: &quot;^2.0.0&quot;,</code> — Свойство encodeurl
+- **693** <code>&quot;escape-html&quot;: &quot;^1.0.3&quot;,</code> — Свойство escape-html
+- **694** <code>&quot;etag&quot;: &quot;^1.8.1&quot;,</code> — Свойство etag
+- **695** <code>&quot;fresh&quot;: &quot;^2.0.0&quot;,</code> — Свойство fresh
+- **696** <code>&quot;http-errors&quot;: &quot;^2.0.1&quot;,</code> — Свойство http-errors
+- **697** <code>&quot;mime-types&quot;: &quot;^3.0.2&quot;,</code> — Свойство mime-types
+- **698** <code>&quot;ms&quot;: &quot;^2.1.3&quot;,</code> — Свойство ms
+- **699** <code>&quot;on-finished&quot;: &quot;^2.4.1&quot;,</code> — Свойство on-finished
+- **700** <code>&quot;range-parser&quot;: &quot;^1.2.1&quot;,</code> — Свойство range-parser
+- **701** <code>&quot;statuses&quot;: &quot;^2.0.2&quot;</code> — Свойство statuses
+- **702** <code>},</code> — Закрываем объект или массив.
+- **703** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **704** <code>&quot;node&quot;: &quot;&gt;= 18&quot;</code> — Минимальная версия Node.js
+- **705** <code>},</code> — Закрываем объект или массив.
+- **706** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **707** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **708** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **709** <code>}</code> — Закрываем объект или массив.
+- **710** <code>},</code> — Закрываем объект или массив.
+- **711** <code>&quot;node_modules/serve-static&quot;: {</code> — Запись установленного пакета по его пути
+- **712** <code>&quot;version&quot;: &quot;2.2.1&quot;,</code> — Версия проекта
+- **713** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/serve-static/-/serve-static-2.2.1.tgz&quot;,</code> — Адрес архива пакета
+- **714** <code>&quot;integrity&quot;: &quot;sha512-xRXBn0pPqQTVQiC8wyQrKs2MOlX24zQ0POGaj0kultvoOCstBQM5yvOhAVSUwOMjQtTvsPWoNCHfPGwaaQJhTw==&quot;,</code> — Контрольная сумма архива
+- **715** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **716** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **717** <code>&quot;encodeurl&quot;: &quot;^2.0.0&quot;,</code> — Свойство encodeurl
+- **718** <code>&quot;escape-html&quot;: &quot;^1.0.3&quot;,</code> — Свойство escape-html
+- **719** <code>&quot;parseurl&quot;: &quot;^1.3.3&quot;,</code> — Свойство parseurl
+- **720** <code>&quot;send&quot;: &quot;^1.2.0&quot;</code> — Свойство send
+- **721** <code>},</code> — Закрываем объект или массив.
+- **722** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **723** <code>&quot;node&quot;: &quot;&gt;= 18&quot;</code> — Минимальная версия Node.js
+- **724** <code>},</code> — Закрываем объект или массив.
+- **725** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **726** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **727** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **728** <code>}</code> — Закрываем объект или массив.
+- **729** <code>},</code> — Закрываем объект или массив.
+- **730** <code>&quot;node_modules/setprototypeof&quot;: {</code> — Запись установленного пакета по его пути
+- **731** <code>&quot;version&quot;: &quot;1.2.0&quot;,</code> — Версия проекта
+- **732** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/setprototypeof/-/setprototypeof-1.2.0.tgz&quot;,</code> — Адрес архива пакета
+- **733** <code>&quot;integrity&quot;: &quot;sha512-E5LDX7Wrp85Kil5bhZv46j8jOeboKq5JMmYM3gVGdGH8xFpPWXUMsNrlODCrkoxMEeNi/XZIwuRvY4XNwYMJpw==&quot;,</code> — Контрольная сумма архива
+- **734** <code>&quot;license&quot;: &quot;ISC&quot;</code> — Лицензия пакета
+- **735** <code>},</code> — Закрываем объект или массив.
+- **736** <code>&quot;node_modules/side-channel&quot;: {</code> — Запись установленного пакета по его пути
+- **737** <code>&quot;version&quot;: &quot;1.1.1&quot;,</code> — Версия проекта
+- **738** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/side-channel/-/side-channel-1.1.1.tgz&quot;,</code> — Адрес архива пакета
+- **739** <code>&quot;integrity&quot;: &quot;sha512-6x6dK6zJdpTzF4sQeNYxwtvBzf6Eg4GtlesS94HOvTudUeyK2WXAaIfmDgsyslYrRBeFIlsi54AYsFGUuhmvrQ==&quot;,</code> — Контрольная сумма архива
+- **740** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **741** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **742** <code>&quot;es-errors&quot;: &quot;^1.3.0&quot;,</code> — Свойство es-errors
+- **743** <code>&quot;object-inspect&quot;: &quot;^1.13.4&quot;,</code> — Свойство object-inspect
+- **744** <code>&quot;side-channel-list&quot;: &quot;^1.0.1&quot;,</code> — Свойство side-channel-list
+- **745** <code>&quot;side-channel-map&quot;: &quot;^1.0.1&quot;,</code> — Свойство side-channel-map
+- **746** <code>&quot;side-channel-weakmap&quot;: &quot;^1.0.2&quot;</code> — Свойство side-channel-weakmap
+- **747** <code>},</code> — Закрываем объект или массив.
+- **748** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **749** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **750** <code>},</code> — Закрываем объект или массив.
+- **751** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **752** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **753** <code>}</code> — Закрываем объект или массив.
+- **754** <code>},</code> — Закрываем объект или массив.
+- **755** <code>&quot;node_modules/side-channel-list&quot;: {</code> — Запись установленного пакета по его пути
+- **756** <code>&quot;version&quot;: &quot;1.0.1&quot;,</code> — Версия проекта
+- **757** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/side-channel-list/-/side-channel-list-1.0.1.tgz&quot;,</code> — Адрес архива пакета
+- **758** <code>&quot;integrity&quot;: &quot;sha512-mjn/0bi/oUURjc5Xl7IaWi/OJJJumuoJFQJfDDyO46+hBWsfaVM65TBHq2eoZBhzl9EchxOijpkbRC8SVBQU0w==&quot;,</code> — Контрольная сумма архива
+- **759** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **760** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **761** <code>&quot;es-errors&quot;: &quot;^1.3.0&quot;,</code> — Свойство es-errors
+- **762** <code>&quot;object-inspect&quot;: &quot;^1.13.4&quot;</code> — Свойство object-inspect
+- **763** <code>},</code> — Закрываем объект или массив.
+- **764** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **765** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **766** <code>},</code> — Закрываем объект или массив.
+- **767** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **768** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **769** <code>}</code> — Закрываем объект или массив.
+- **770** <code>},</code> — Закрываем объект или массив.
+- **771** <code>&quot;node_modules/side-channel-map&quot;: {</code> — Запись установленного пакета по его пути
+- **772** <code>&quot;version&quot;: &quot;1.0.1&quot;,</code> — Версия проекта
+- **773** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/side-channel-map/-/side-channel-map-1.0.1.tgz&quot;,</code> — Адрес архива пакета
+- **774** <code>&quot;integrity&quot;: &quot;sha512-VCjCNfgMsby3tTdo02nbjtM/ewra6jPHmpThenkTYh8pG9ucZ/1P8So4u4FGBek/BjpOVsDCMoLA/iuBKIFXRA==&quot;,</code> — Контрольная сумма архива
+- **775** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **776** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **777** <code>&quot;call-bound&quot;: &quot;^1.0.2&quot;,</code> — Свойство call-bound
+- **778** <code>&quot;es-errors&quot;: &quot;^1.3.0&quot;,</code> — Свойство es-errors
+- **779** <code>&quot;get-intrinsic&quot;: &quot;^1.2.5&quot;,</code> — Свойство get-intrinsic
+- **780** <code>&quot;object-inspect&quot;: &quot;^1.13.3&quot;</code> — Свойство object-inspect
+- **781** <code>},</code> — Закрываем объект или массив.
+- **782** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **783** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **784** <code>},</code> — Закрываем объект или массив.
+- **785** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **786** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **787** <code>}</code> — Закрываем объект или массив.
+- **788** <code>},</code> — Закрываем объект или массив.
+- **789** <code>&quot;node_modules/side-channel-weakmap&quot;: {</code> — Запись установленного пакета по его пути
+- **790** <code>&quot;version&quot;: &quot;1.0.2&quot;,</code> — Версия проекта
+- **791** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/side-channel-weakmap/-/side-channel-weakmap-1.0.2.tgz&quot;,</code> — Адрес архива пакета
+- **792** <code>&quot;integrity&quot;: &quot;sha512-WPS/HvHQTYnHisLo9McqBHOJk2FkHO/tlpvldyrnem4aeQp4hai3gythswg6p01oSoTl58rcpiFAjF2br2Ak2A==&quot;,</code> — Контрольная сумма архива
+- **793** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **794** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **795** <code>&quot;call-bound&quot;: &quot;^1.0.2&quot;,</code> — Свойство call-bound
+- **796** <code>&quot;es-errors&quot;: &quot;^1.3.0&quot;,</code> — Свойство es-errors
+- **797** <code>&quot;get-intrinsic&quot;: &quot;^1.2.5&quot;,</code> — Свойство get-intrinsic
+- **798** <code>&quot;object-inspect&quot;: &quot;^1.13.3&quot;,</code> — Свойство object-inspect
+- **799** <code>&quot;side-channel-map&quot;: &quot;^1.0.1&quot;</code> — Свойство side-channel-map
+- **800** <code>},</code> — Закрываем объект или массив.
+- **801** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **802** <code>&quot;node&quot;: &quot;&gt;= 0.4&quot;</code> — Минимальная версия Node.js
+- **803** <code>},</code> — Закрываем объект или массив.
+- **804** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **805** <code>&quot;url&quot;: &quot;https://github.com/sponsors/ljharb&quot;</code> — Адрес запроса
+- **806** <code>}</code> — Закрываем объект или массив.
+- **807** <code>},</code> — Закрываем объект или массив.
+- **808** <code>&quot;node_modules/statuses&quot;: {</code> — Запись установленного пакета по его пути
+- **809** <code>&quot;version&quot;: &quot;2.0.2&quot;,</code> — Версия проекта
+- **810** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/statuses/-/statuses-2.0.2.tgz&quot;,</code> — Адрес архива пакета
+- **811** <code>&quot;integrity&quot;: &quot;sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==&quot;,</code> — Контрольная сумма архива
+- **812** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **813** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **814** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **815** <code>}</code> — Закрываем объект или массив.
+- **816** <code>},</code> — Закрываем объект или массив.
+- **817** <code>&quot;node_modules/toidentifier&quot;: {</code> — Запись установленного пакета по его пути
+- **818** <code>&quot;version&quot;: &quot;1.0.1&quot;,</code> — Версия проекта
+- **819** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/toidentifier/-/toidentifier-1.0.1.tgz&quot;,</code> — Адрес архива пакета
+- **820** <code>&quot;integrity&quot;: &quot;sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==&quot;,</code> — Контрольная сумма архива
+- **821** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **822** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **823** <code>&quot;node&quot;: &quot;&gt;=0.6&quot;</code> — Минимальная версия Node.js
+- **824** <code>}</code> — Закрываем объект или массив.
+- **825** <code>},</code> — Закрываем объект или массив.
+- **826** <code>&quot;node_modules/type-is&quot;: {</code> — Запись установленного пакета по его пути
+- **827** <code>&quot;version&quot;: &quot;2.1.0&quot;,</code> — Версия проекта
+- **828** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/type-is/-/type-is-2.1.0.tgz&quot;,</code> — Адрес архива пакета
+- **829** <code>&quot;integrity&quot;: &quot;sha512-faYHw0anBbc/kWF3zFTEnxSFOAGUX9GFbOBthvDdLsIlEoWOFOtS0zgCiQYwIskL9iGXZL3kAXD8OoZ4GmMATA==&quot;,</code> — Контрольная сумма архива
+- **830** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **831** <code>&quot;dependencies&quot;: {</code> — Разрешённые зависимости приложения
+- **832** <code>&quot;content-type&quot;: &quot;^2.0.0&quot;,</code> — Свойство content-type
+- **833** <code>&quot;media-typer&quot;: &quot;^1.1.0&quot;,</code> — Свойство media-typer
+- **834** <code>&quot;mime-types&quot;: &quot;^3.0.0&quot;</code> — Свойство mime-types
+- **835** <code>},</code> — Закрываем объект или массив.
+- **836** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **837** <code>&quot;node&quot;: &quot;&gt;= 18&quot;</code> — Минимальная версия Node.js
+- **838** <code>},</code> — Закрываем объект или массив.
+- **839** <code>&quot;funding&quot;: {</code> — Информация о поддержке разработчиков
+- **840** <code>&quot;type&quot;: &quot;opencollective&quot;,</code> — Тип скрипта
+- **841** <code>&quot;url&quot;: &quot;https://opencollective.com/express&quot;</code> — Адрес запроса
+- **842** <code>}</code> — Закрываем объект или массив.
+- **843** <code>},</code> — Закрываем объект или массив.
+- **844** <code>&quot;node_modules/unpipe&quot;: {</code> — Запись установленного пакета по его пути
+- **845** <code>&quot;version&quot;: &quot;1.0.0&quot;,</code> — Версия проекта
+- **846** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/unpipe/-/unpipe-1.0.0.tgz&quot;,</code> — Адрес архива пакета
+- **847** <code>&quot;integrity&quot;: &quot;sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==&quot;,</code> — Контрольная сумма архива
+- **848** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **849** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **850** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **851** <code>}</code> — Закрываем объект или массив.
+- **852** <code>},</code> — Закрываем объект или массив.
+- **853** <code>&quot;node_modules/vary&quot;: {</code> — Запись установленного пакета по его пути
+- **854** <code>&quot;version&quot;: &quot;1.1.2&quot;,</code> — Версия проекта
+- **855** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/vary/-/vary-1.1.2.tgz&quot;,</code> — Адрес архива пакета
+- **856** <code>&quot;integrity&quot;: &quot;sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==&quot;,</code> — Контрольная сумма архива
+- **857** <code>&quot;license&quot;: &quot;MIT&quot;,</code> — Лицензия пакета
+- **858** <code>&quot;engines&quot;: {</code> — Требования к версии среды
+- **859** <code>&quot;node&quot;: &quot;&gt;= 0.8&quot;</code> — Минимальная версия Node.js
+- **860** <code>}</code> — Закрываем объект или массив.
+- **861** <code>},</code> — Закрываем объект или массив.
+- **862** <code>&quot;node_modules/wrappy&quot;: {</code> — Запись установленного пакета по его пути
+- **863** <code>&quot;version&quot;: &quot;1.0.2&quot;,</code> — Версия проекта
+- **864** <code>&quot;resolved&quot;: &quot;https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz&quot;,</code> — Адрес архива пакета
+- **865** <code>&quot;integrity&quot;: &quot;sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==&quot;,</code> — Контрольная сумма архива
+- **866** <code>&quot;license&quot;: &quot;ISC&quot;</code> — Лицензия пакета
+- **867** <code>}</code> — Закрываем объект или массив.
+- **868** <code>}</code> — Закрываем объект или массив.
+- **869** <code>}</code> — Закрываем объект или массив.
+
+</details>
+
+### Строки README.md
+- **1** <code># Assignment 2 — Products API with Express</code> — Заголовок проекта
+- **3** <code>- **Full name** — Kereitbayev Ayan</code> — Имя студента
+- **4** <code>- **Group** — SE-2531</code> — Учебная группа
+- **5** <code>- **Student ID** — 254454</code> — Полный ID студента
+- **6** <code>- **Last digit** — 4</code> — Последняя цифра ID
+- **7** <code>- **Variant** — 4, Products, filtered by category</code> — Вариант и фильтр
+- **9** <code>## Run locally</code> — Раздел запуска
+- **11** <code>Use Node.js 22 or newer and npm.</code> — Требуемая версия среды
+- **13** <code>```bash</code> — Начало блока команд bash
+- **14** <code>npm install</code> — Установка зависимостей
+- **15** <code>npm start</code> — Запуск сервера
+- **16** <code>```</code> — Конец блока команд
+- **18** <code>The default address is `http://localhost:3000`. For automatic restart after changes, run `npm run dev`.</code> — Адрес и команда режима разработки
+- **19** <code>To use another port in PowerShell, set `$env:PORT=4000` before starting the server.</code> — Настройка порта в PowerShell
+- **21** <code>## Product fields</code> — Раздел полей товара
+- **23** <code>| Field | Rule |</code> — Заголовки таблицы
+- **24** <code>| --- | --- |</code> — Разделитель таблицы
+- **25** <code>| name | Required non-empty string |</code> — Правило названия
+- **26** <code>| category | Required non-empty string |</code> — Правило категории
+- **27** <code>| price | Required finite number, at least 0 |</code> — Правило цены
+- **28** <code>| inStock | Optional boolean |</code> — Правило наличия
+- **30** <code>The server generates `id`, `createdAt` and `updatedAt`. Other input fields are ignored.</code> — Поля сервера и игнорирование лишних полей
+- **31** <code>PUT replaces the editable fields, while PATCH changes only the fields sent.</code> — Разница PUT и PATCH
+- **32** <code>The data is stored in `data/products.json`.</code> — Путь к файлу данных
+- **34** <code>## Endpoints</code> — Раздел маршрутов
+- **36** <code>| Method | Path | Result |</code> — Заголовки таблицы маршрутов
+- **37** <code>| --- | --- | --- |</code> — Разделитель таблицы
+- **38** <code>| GET | / | 200, API information |</code> — Информация об API
+- **39** <code>| GET | /api/products | 200, list with count |</code> — Список товаров
+- **40** <code>| GET | /api/products?category=electronics | 200, case-insensitive filter |</code> — Фильтр категории
+- **41** <code>| GET | /api/products/:id | 200 or 404 |</code> — Получение товара
+- **42** <code>| POST | /api/products | 201 with Location, or 400 |</code> — Создание товара
+- **43** <code>| PUT | /api/products/:id | 200, 400 or 404 |</code> — Замена товара
+- **44** <code>| PATCH | /api/products/:id | 200, 400 or 404 |</code> — Частичное изменение
+- **45** <code>| DELETE | /api/products/:id | 204 with an empty body, or 404 |</code> — Удаление без тела ответа
+- **47** <code>Unsupported methods on known paths return 405 with an `Allow` header.</code> — Ответ на неподдерживаемый метод
+- **48** <code>Unknown paths return 404. Invalid JSON and validation failures return 400.</code> — Ошибки пути и тела
+- **49** <code>Validation runs before the controller, including when the ID does not exist.</code> — Порядок проверки
+- **51** <code>Successful records use `{ &quot;data&quot;: { ... } }` and lists use `{ &quot;count&quot;: 2, &quot;data&quot;: [...] }`.</code> — Формат успешных ответов
+- **52** <code>Errors use `{ &quot;error&quot;: { &quot;status&quot;: 400, &quot;message&quot;: &quot;Validation failed&quot;, &quot;details&quot;: [...] } }` for validation.</code> — Формат ошибки валидации
+- **53** <code>An unexpected error returns a generic 500 message and the request ID.</code> — Формат неожиданной ошибки
+- **55** <code>## Architecture</code> — Раздел архитектуры
+- **57** <code>Request ID and logging middleware run before the JSON parser. The router selects a controller and runs validation first for write requests. The controller reads request values, calls the model and sends the response. The model validates product fields and reads or writes the JSON file. Unknown routes and unexpected errors are handled by middleware at the end of the app.</code> — Путь запроса через слои
+- **59** <code>## What Express replaced</code> — Раздел возможностей Express
+- **61** <code>- `http.createServer` and manual response handling were replaced by the Express app and `res` methods.</code> — Создание сервера и ответы
+- **62** <code>- Manual path matching was replaced by `express.Router()` and route parameters.</code> — Маршрутизация
+- **63** <code>- Manual query parsing was replaced by `req.query`.</code> — Параметры query
+- **64** <code>- Reading and parsing the request stream was replaced by `express.json()`.</code> — Разбор тела
+- **65** <code>- The manual top-level error wrapper was replaced by error-handling middleware.</code> — Обработка ошибок
+- **67** <code>## Postman</code> — Раздел Postman
+- **69** <code>Import `postman/assignment2.postman_collection.json`. Run the requests in order so POST saves the new product ID for GET, PUT, PATCH and DELETE. The collection also includes five error cases and status checks.</code> — Импорт и порядок запросов
+- **71** <code>## AI usage</code> — Раздел использования ИИ
+- **73** <code>OpenAI Codex assisted with implementation, documentation, and testing.</code> — Указание инструмента и его роли
+
+### .gitignore
+
+`node_modules/` исключает установленные зависимости. `.npm-cache/` исключает локальный кеш npm.
+`.env` исключает файл окружения, а `*.tmp` исключает временные файлы записи.
+
+### package-lock.json
+
+Этот файл создаёт npm. Он фиксирует версии прямых и транзитивных зависимостей и контрольные суммы.
+Поле packages содержит дерево установленных пакетов. При установке npm использует эти версии.
+Вручную редактировать файл обычно не нужно.
+
+### README.md
+
+В начале указаны студент и вариант. Далее описаны запуск, поля, маршруты и формат ответов.
+Раздел Architecture объясняет движение запроса. What Express replaced сравнивает работу с первым заданием.
+Postman объясняет запуск коллекции, а AI usage сообщает об использовании Codex.
